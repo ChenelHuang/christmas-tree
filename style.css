@@ -1,3 +1,11 @@
+@font-face {
+  font-family: 'Explora';
+  src: url('Explora-Regular.ttf') format('truetype');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
 :root {
   color-scheme: dark;
   --ivory: #fff4e7;
@@ -68,6 +76,10 @@ h1 {
   letter-spacing: -.045em;
   text-wrap: nowrap;
   text-shadow: 0 2px 26px #080911a8;
+}
+.greeting-script {
+  font-family: 'Explora', 'Cormorant Garamond', 'Baskerville', Georgia, serif;
+  letter-spacing: normal;
 }
 h1 em { color: #f5c9a6; font-weight: inherit; }
 .divider { width: 3rem; height: 1px; background: #e7ba8e80; margin-block: 1.65rem 1.25rem; }
