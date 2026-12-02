@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0d1119">
+  <meta name="description" content="A Christmas Eve scene with one luminous tree and a quiet snowfall. Drag to look around it.">
+  <title>Under the Christmas Tree</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="vendor/three.js"></script>
+  <script defer src="scene.js"></script>
+</head>
+<body>
+  <main>
+    <canvas class="forest" id="forest" aria-hidden="true"></canvas>
+    <canvas class="scene" id="scene" tabindex="0" aria-label="Interactive 3D Christmas tree" aria-describedby="scene-help"></canvas>
+    <div class="frame" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+
+    <header class="greeting">
+      <div class="eyebrow"><span aria-hidden="true">✧</span> Christmas Eve</div>
+      <h1>Under the<br><em>Christmas tree</em></h1>
+      <div class="divider" aria-hidden="true"></div>
+      <p>The snow can keep falling.<br>
+        I’m staying here with you.</p>
+    </header>
+
+    <p id="scene-help" class="sr-only">Drag or use the arrow keys to orbit. Scroll, pinch, or press plus or minus to zoom. Press Home to reset the view.</p>
+    <p id="scene-error" class="scene-error" role="status" hidden>The 3D scene needs a browser with WebGL 2 enabled.</p>
+    <noscript><p class="scene-error">Enable JavaScript to explore the tree.</p></noscript>
+
+    <footer class="scene-tools" aria-label="Scene controls">
+      <p class="controls-hint" aria-hidden="true">
+        <span><svg viewBox="0 0 24 24"><path d="M5 12h14M8 9l-3 3 3 3m8-6 3 3-3 3M12 5v3m0 8v3"/></svg><span class="pointer">Drag to rotate</span><span class="touch">Swipe to rotate</span></span>
+        <span><svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4M8.5 10.5h4m-2-2v4"/></svg><span class="pointer">Scroll to zoom</span><span class="touch">Pinch to zoom</span></span>
+      </p>
+      <div class="actions">
+        <button id="snow-toggle" type="button" aria-label="Pause animation" aria-pressed="false" title="Pause animation">
+          <svg class="pause-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6v12m6-12v12"/></svg>
+          <svg class="play-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 9 6-9 6z"/></svg>
+        </button>
+        <button id="reset-view" type="button" aria-label="Reset view" title="Reset view">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 11a7 7 0 1 1 1.9 5.1M5 6v5h5"/></svg>
+        </button>
+      </div>
+    </footer>
+  </main>
+</body>
+</html>
