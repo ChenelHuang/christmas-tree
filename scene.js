@@ -518,8 +518,9 @@ const winterSkyColor = `
 
 function addWinterBackdrop(THREE, scene, nightLight) {
   const random = seededRandom(42783);
+  const skyUniforms = {nightLight, time: {value: 0}, density: {value: 1}, aurora: {value: 0}};
   const sky = new THREE.Mesh(new THREE.SphereGeometry(285, 40, 24), new THREE.ShaderMaterial({
-    uniforms: {nightLight},
+    uniforms: skyUniforms,
     side: THREE.BackSide,
     depthWrite: false,
     vertexShader: `
@@ -530,12 +531,37 @@ function addWinterBackdrop(THREE, scene, nightLight) {
       }
     `,
     fragmentShader: `
-      uniform float nightLight;
+      uniform float nightLight, time, aurora;
       varying vec3 world;
       ${winterSkyColor}
+
+      vec3 auroraCurtain(float azimuth, float elevation, float phase) {
+        float drift = time * .16;
+        float curve = .119 + .058 * sin(2.0 * azimuth + .8 + phase)
+          + .024 * sin(4.0 * azimuth - .55 + phase + .4 * drift)
+          + .021 * cos(7.0 * azimuth + phase - drift)
+          + .013 * sin(13.0 * azimuth + 1.6 * sin(3.0 * azimuth) + phase + .35 * drift);
+        float height = elevation - curve;
+        float folds = pow(.5 + .5 * sin(39.0 * azimuth + 1.9 * sin(8.0 * azimuth + phase) + drift), 2.5);
+        float filaments = .28 + .55 * folds + .12 * sin(67.0 * azimuth - 1.4 * drift + phase);
+        float veil = smoothstep(-.009, .009, height) * exp(-mix(23.0, 12.0, folds) * max(0.0, height));
+        float hem = exp(-84.0 * abs(height + .002));
+        float spread = .34 + .66 * pow(.5 + .5 * sin(3.0 * azimuth + phase + .7), 2.0);
+        float violet = max(.44 * phase, smoothstep(.006, .076, height));
+        vec3 light = mix(vec3(.023, .187, .169), vec3(.109, .060, .232), violet);
+        return light * (veil * filaments + .30 * hem) * spread;
+      }
+
       void main() {
         vec3 direction = normalize(world - cameraPosition);
-        gl_FragColor = vec4(winterSky(direction.y, nightLight), 1.0);
+        vec3 skyColor = winterSky(direction.y, nightLight);
+        if (aurora > .001) {
+          float azimuth = atan(direction.z, direction.x);
+          vec3 curtains = auroraCurtain(azimuth, direction.y, 0.0)
+            + .45 * auroraCurtain(azimuth, direction.y - .081, 1.14);
+          skyColor += aurora * curtains * smoothstep(-.015, .045, direction.y);
+        }
+        gl_FragColor = vec4(skyColor, 1.0);
         #include <colorspace_fragment>
       }
     `,
@@ -579,7 +605,6 @@ function addWinterBackdrop(THREE, scene, nightLight) {
   starGeometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   starGeometry.setAttribute('grain', new THREE.Float32BufferAttribute(grains, 1));
   starGeometry.setAttribute('diameter', new THREE.Float32BufferAttribute(sizes, 1));
-  const skyUniforms = {nightLight, time: {value: 0}, density: {value: 1}};
   const stars = new THREE.Points(starGeometry, new THREE.ShaderMaterial({
     uniforms: skyUniforms, transparent: true, depthWrite: false,
     vertexShader: `
@@ -587,12 +612,12 @@ function addWinterBackdrop(THREE, scene, nightLight) {
       attribute float grain, diameter;
       varying float strength, tint, flare;
       void main() {
-        float twinkle = .84 + .16 * sin(time * (.48 + .8 * grain) + grain * 37.0);
+        float twinkle = .88 + .12 * sin(time * (.48 + .8 * grain) + grain * 37.0);
         flare = smoothstep(3.6, 5.2, diameter);
-        float brightness = .27 + .29 * smoothstep(1.24, 1.58, diameter) + .43 * flare;
+        float brightness = .35 + .34 * smoothstep(1.24, 1.58, diameter) + .31 * flare;
         strength = brightness * twinkle * nightLight * smoothstep(.008, .105, position.y / length(position));
         tint = grain;
-        gl_PointSize = density * diameter;
+        gl_PointSize = 1.24 * density * diameter;
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
       }
     `,
@@ -603,7 +628,7 @@ function addWinterBackdrop(THREE, scene, nightLight) {
         float r = length(p);
         float core = exp(-3.7 * r * r) * (1.0 - smoothstep(.66, 1.0, r));
         float rays = exp(-16.0 * min(p.x, p.y)) * (1.0 - smoothstep(.25, .98, r));
-        vec3 color = mix(vec3(.66, .78, 1.0), vec3(1.0, .90, .76), tint * tint * .62);
+        vec3 color = mix(vec3(.75, .85, 1.0), vec3(1.0, .94, .82), tint * tint * .62);
         gl_FragColor = vec4(color, min(1.0, core + .39 * flare * rays) * strength);
       }
     `,
@@ -1529,6 +1554,7 @@ function createWinterScene(THREE, renderer) {
     glowLevels.needsUpdate = true;
 
     const starHeat = smoothstep(openingTime, strandEnd - .10, starSettled);
+    skyUniforms.aurora.value = smoothstep(openingTime, strandEnd - .10, starSettled + .55);
     const goldSurface = smoothstep(starHeat, .43, .94);
     starUniforms.heat.value = starHeat;
     starMaterial.opacity = goldSurface;
