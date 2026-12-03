@@ -407,6 +407,106 @@ function addEvergreen(THREE, scene, openingUniform, positionAlong, crownRadius) 
   return hooks;
 }
 
+function createParticleFlight(THREE, focalPixels, crownRadius) {
+  const leadIn = 2.56;
+  const touchdown = .14;
+  const crestTime = 4.26;
+  const afterglow = .82;
+  const footAngle = 1.46;
+  const footHeight = .70;
+  const footRadius = crownRadius(footHeight) + .15;
+  const {clamp, lerp, smoothstep} = THREE.MathUtils;
+  // Two open loops descend into a low sweep across the front of the clearing.
+  const approach = new THREE.CatmullRomCurve3([
+    [-3.35, 4.65, 1.00], [-1.95, 6.29, 1.60], [.30, 6.54, 1.15], [2.39, 5.45, .70],
+    [1.81, 3.97, 1.43], [-.43, 4.07, 2.49], [-1.71, 5.05, 2.12], [-.28, 6.01, 1.45],
+    [1.42, 5.88, .81], [2.44, 4.54, 1.44], [1.99, 3.06, 2.27], [1.03, 1.28, 2.99],
+    [Math.cos(footAngle) * footRadius, footHeight, Math.sin(footAngle) * footRadius],
+  ].map(point => new THREE.Vector3(...point)));
+  const firstTime = -leadIn;
+  const sampleCount = 380;
+  const route = Array.from({length: sampleCount + 1}, (_, index) => {
+    const moment = lerp(firstTime, crestTime, index / sampleCount);
+    if (moment <= touchdown) {
+      const progress = (moment - firstTime) / (touchdown - firstTime);
+      const eased = progress - .098 * Math.sin(progress * TAU);
+      return approach.getPointAt(clamp(eased, 0, 1));
+    }
+    const climb = (moment - touchdown) / (crestTime - touchdown);
+    const along = climb - .059 * Math.sin(climb * TAU);
+    const angle = footAngle + TAU * 2.88 * along + .10 * Math.sin(TAU * 2 * along);
+    const bend = Math.sin(Math.PI * along);
+    const y = lerp(footHeight, 7.02, along) + .21 * Math.sin(angle * 1.3) * bend;
+    const radius = crownRadius(y) + .15 + .14 * Math.sin(angle * 1.7) * bend;
+    return new THREE.Vector3(Math.cos(angle) * radius, y, Math.sin(angle) * radius);
+  });
+
+  const random = seededRandom(43051);
+  const motes = Array.from({length: 370}, () => ({
+    delay: afterglow * Math.pow(random(), 1.75),
+    phase: random() * TAU,
+    scale: .037 + .125 * Math.pow(random(), 3.8),
+    life: .48 + .52 * random(),
+  }));
+  const geometry = new THREE.BufferGeometry();
+  const position = new THREE.BufferAttribute(new Float32Array(motes.length * 3), 3);
+  const strength = new THREE.BufferAttribute(new Float32Array(motes.length), 1);
+  position.setUsage(THREE.DynamicDrawUsage);
+  strength.setUsage(THREE.DynamicDrawUsage);
+  geometry.setAttribute('position', position);
+  geometry.setAttribute('wing', new THREE.Float32BufferAttribute(motes.map(({scale}) => scale), 1));
+  geometry.setAttribute('strength', strength);
+  const stream = new THREE.Points(geometry, new THREE.ShaderMaterial({
+    uniforms: {focalPixels}, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    vertexShader: `
+      uniform float focalPixels;
+      attribute float wing, strength;
+      varying float light, tint;
+      void main() {
+        vec4 eye = modelViewMatrix * vec4(position, 1.0);
+        gl_PointSize = clamp(focalPixels * wing / max(1.0, -eye.z), 1.45, 13.0);
+        gl_Position = projectionMatrix * eye;
+        light = strength;
+        tint = smoothstep(.07, .15, wing);
+      }
+    `,
+    fragmentShader: `
+      varying float light, tint;
+      void main() {
+        float r = length(gl_PointCoord - .5) * 2.0;
+        vec3 ice = mix(vec3(.49, .70, 1.0), vec3(.89, .94, 1.0), tint);
+        float falloff = exp(-4.6 * r * r) * (1.0 - smoothstep(.56, 1.0, r));
+        gl_FragColor = vec4(ice, light * falloff);
+      }
+    `,
+  }));
+  stream.name = 'Opening particle trail';
+  stream.frustumCulled = false;
+  stream.renderOrder = 2;
+  function update(time) {
+    stream.visible = time > firstTime && time < crestTime + afterglow;
+    if (!stream.visible) return;
+    motes.forEach(({delay, phase, life}, index) => {
+      const moment = time - delay;
+      const progress = clamp((moment - firstTime) / (crestTime - firstTime), 0, 1);
+      const sample = progress * sampleCount;
+      const previous = route[Math.floor(sample)];
+      const next = route[Math.min(sampleCount, Math.floor(sample) + 1)];
+      const between = sample % 1;
+      const drift = .026 + delay * .42;
+      position.setXYZ(index, lerp(previous.x, next.x, between) + drift * Math.cos(phase + .9 * time),
+        lerp(previous.y, next.y, between) + drift * Math.sin(phase * 1.93 + 1.2 * time),
+        lerp(previous.z, next.z, between) + drift * Math.sin(phase - .84 * time));
+      const birth = smoothstep(moment, firstTime, firstTime + .18);
+      const fade = 1 - smoothstep(moment, crestTime - .39, crestTime);
+      strength.setX(index, birth * fade * life * (.92 - .70 * delay / afterglow));
+    });
+    position.needsUpdate = true;
+    strength.needsUpdate = true;
+  }
+  return {stream, leadIn, update};
+}
+
 function createWinterScene(THREE, renderer) {
   const random = seededRandom(214032);
   const scene = new THREE.Scene();
@@ -502,6 +602,8 @@ function createWinterScene(THREE, renderer) {
   crownGeometry.setAttribute('position', new THREE.Float32BufferAttribute(particlePositions, 3));
   crownGeometry.setAttribute('grain', new THREE.Float32BufferAttribute(particleSeeds, 1));
   const crownUniforms = {clock: {value: 0}, opening: {value: 0}, lightHeight: {value: 0}, focalPixels: {value: 1}};
+  const wind = createParticleFlight(THREE, crownUniforms.focalPixels, crownRadius);
+  scene.add(wind.stream);
   const branches = new THREE.Points(crownGeometry, new THREE.ShaderMaterial({
     uniforms: crownUniforms, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
     vertexShader: `
@@ -1172,7 +1274,7 @@ function createWinterScene(THREE, renderer) {
   const unlitGlass = new THREE.Color(0x100b16);
   const ember = new THREE.Color(0xff8a36);
   const bulbColor = new THREE.Color();
-  let openingTime = motion.matches ? openingDuration : 0;
+  let openingTime = motion.matches ? openingDuration : -wind.leadIn;
   function lightTree() {
     const room = smoothstep(openingTime, .65, starSettled + .19);
     renderer.toneMappingExposure = lerp(.018, 1.04, room);
@@ -1291,6 +1393,7 @@ function createWinterScene(THREE, renderer) {
   }
 
   lightTree();
+  wind.update(openingTime);
   card.classList.add('dream-sequence');
   document.documentElement.classList.remove('scene-pending');
 
@@ -1310,6 +1413,7 @@ function createWinterScene(THREE, renderer) {
     if (event.matches) {
       openingTime = openingDuration;
       lightTree();
+      wind.update(openingTime);
     }
     updatePause();
     needsRender = true;
@@ -1441,7 +1545,8 @@ function createWinterScene(THREE, renderer) {
     if (!paused) {
       if (!document.hidden && openingTime < openingDuration) {
         openingTime = Math.min(openingTime + elapsed, openingDuration);
-        lightTree();
+        wind.update(openingTime);
+        if (openingTime >= 0) lightTree();
       }
       time += delta;
       snowUniforms.time.value = time;
