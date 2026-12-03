@@ -725,10 +725,11 @@ function createWinterScene(THREE, renderer) {
   reflectionTexture.colorSpace = THREE.SRGBColorSpace;
   reflectionTexture.mapping = THREE.EquirectangularReflectionMapping;
   const baubleMaterials = [
-    [0x8c1b34, .38, .84], [0xa9314a, .35, .69], [0xffb29e, .34, .55],
-    [0xffca79, .29, .74], [0xf9e8d2, .5, .27], [0x77203a, .29, .86],
-  ].map(([color, roughness, metalness]) => new THREE.MeshStandardMaterial({
-    color, roughness, metalness, envMap: reflectionTexture, envMapIntensity: 1.35,
+    [0x5f1424, 0xff5438], [0x8f263c, 0xff6551], [0xeab296, 0xffb180],
+    [0xe6ae62, 0xffc470], [0xefe0be, 0xffecd1], [0x6e2038, 0xff563f],
+  ].map(([color, emissive]) => new THREE.MeshStandardMaterial({
+    color, emissive, emissiveIntensity: 0, roughness: .47, metalness: .16,
+    envMap: reflectionTexture, envMapIntensity: .55,
   }));
   const gold = new THREE.MeshStandardMaterial({color: 0xf0bc75, roughness: .33, metalness: .61, envMap: reflectionTexture});
   const ornamentGeometry = new THREE.SphereGeometry(1, 21, 14);
@@ -737,6 +738,9 @@ function createWinterScene(THREE, renderer) {
   const ornaments = [];
 
   const ornamentCount = 45;
+  const glowCenters = [], glowRadii = [], glowTints = [];
+  const glowLevels = new THREE.BufferAttribute(new Float32Array(ornamentCount), 1);
+  glowLevels.setUsage(THREE.DynamicDrawUsage);
   for (let i = 0; i < ornamentCount; i++) {
     const t = (i + .55) / ornamentCount;
     const y = .88 + 5.59 * t;
@@ -751,11 +755,23 @@ function createWinterScene(THREE, renderer) {
     position.add(positionAlong(angle, size * .30, 0));
     const material = baubleMaterials[i % baubleMaterials.length].clone();
     material.alphaHash = true;
+    material.onBeforeCompile = shader => {
+      shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>', `
+        #include <emissivemap_fragment>
+        vec3 glassEye = normalize(vViewPosition);
+        vec3 brightSide = normalize(glassEye + vec3(-.25, .33, 0.0));
+        float glassDiffusion = pow(max(dot(normal, brightSide), 0.0), 1.45);
+        totalEmissiveRadiance *= .48 + .52 * glassDiffusion;
+      `);
+    };
     const capGold = gold.clone();
     capGold.alphaHash = true;
     const sphere = new THREE.Mesh(ornamentGeometry, material);
     sphere.position.copy(position);
     sphere.scale.set(size, size * 1.045, size);
+    glowCenters.push(...position);
+    glowRadii.push(size);
+    glowTints.push(material.emissive.r, material.emissive.g, material.emissive.b);
     const closestBulb = glows.reduce((closest, bulb) =>
       bulb.position.distanceToSquared(position) < closest.position.distanceToSquared(position) ? bulb : closest);
     const cap = new THREE.Mesh(capGeometry, capGold);
@@ -771,7 +787,7 @@ function createWinterScene(THREE, renderer) {
     const {start, baseHeight, secondsPerUnit, overlap} = branchReveal;
     const twigArrival = start + Math.max(0, hook.y - baseHeight) * secondsPerUnit + overlap
       + .11 * Math.sin(hook.x * 5.7 + hook.z * 4.3 + hook.y * 1.2);
-    ornaments.push({ornament, material, capGold, cord, twigArrival, distance: closestBulb.distance});
+    ornaments.push({index: i, ornament, material, capGold, cord, twigArrival, distance: closestBulb.distance});
     if (i % 5 === 0 || i % 7 === 0) {
       const band = new THREE.Mesh(bandGeometry, capGold);
       band.position.copy(position);
@@ -781,6 +797,44 @@ function createWinterScene(THREE, renderer) {
       ornament.add(band);
     }
   }
+
+  // The halo is drawn on the front of the globe and is still occluded by closer branches.
+  const globeHalos = new THREE.BufferGeometry();
+  globeHalos.setAttribute('position', new THREE.Float32BufferAttribute(glowCenters, 3));
+  globeHalos.setAttribute('glassRadius', new THREE.Float32BufferAttribute(glowRadii, 1));
+  globeHalos.setAttribute('glassTint', new THREE.Float32BufferAttribute(glowTints, 3));
+  globeHalos.setAttribute('lampHeat', glowLevels);
+  const haloCloud = new THREE.Points(globeHalos, new THREE.ShaderMaterial({
+    uniforms: {focalPixels: crownUniforms.focalPixels}, transparent: true, depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    vertexShader: `
+      uniform float focalPixels;
+      attribute float glassRadius, lampHeat;
+      attribute vec3 glassTint;
+      varying float brightness;
+      varying vec3 hue;
+      void main() {
+        vec4 eye = modelViewMatrix * vec4(position, 1.0);
+        eye.z += glassRadius * 1.032;
+        gl_PointSize = clamp(focalPixels * glassRadius * 6.8 / max(1.0, -eye.z), 3.0, 72.0);
+        gl_Position = projectionMatrix * eye;
+        hue = glassTint;
+        brightness = lampHeat;
+      }
+    `,
+    fragmentShader: `
+      varying float brightness;
+      varying vec3 hue;
+      void main() {
+        float r = length(gl_PointCoord - .5) * 2.0;
+        float blur = exp(-4.6 * r * r) * (1.0 - smoothstep(.59, 1.0, r));
+        gl_FragColor = vec4(hue, brightness * blur * .37);
+        #include <colorspace_fragment>
+      }
+    `,
+  }));
+  haloCloud.renderOrder = 3;
+  scene.add(haloCloud);
   // The topper is a bevelled, double-sided star that also turns with the tree.
   const star = new THREE.Group();
   star.position.set(0, 7.23, 0);
@@ -1166,8 +1220,8 @@ function createWinterScene(THREE, renderer) {
     ribbonTip.position.copy(travellingReflection.position);
     ribbonTip.material.opacity = .87 * head;
 
-    // The hook follows the foliage reveal. The passing lamp changes the finish separately.
-    for (const {ornament, material, capGold, cord, twigArrival, distance} of ornaments) {
+    // The hook follows the foliage reveal; the globe lights from within after the wire reaches it.
+    for (const {index, ornament, material, capGold, cord, twigArrival, distance} of ornaments) {
       const revealed = smoothstep(openingTime, twigArrival + .24, twigArrival + branchReveal.duration + .08);
       ornament.visible = revealed > 0;
       material.opacity = revealed;
@@ -1177,10 +1231,11 @@ function createWinterScene(THREE, renderer) {
       const wireArrival = firstBulbAt + travelTime * distance / wireLength;
       const arrival = Math.max(wireArrival, twigArrival + .58);
       const lit = smoothstep(openingTime, arrival, arrival + .58);
-      const passing = smoothstep(openingTime, arrival, arrival + .17)
-        * (1 - smoothstep(openingTime, arrival + .18, arrival + .64));
-      material.envMapIntensity = .34 + .31 * room + .70 * lit + .33 * passing;
+      material.envMapIntensity = .30 + .31 * room;
+      material.emissiveIntensity = 1.46 * lit;
+      glowLevels.setX(index, revealed * lit);
     }
+    glowLevels.needsUpdate = true;
 
     const starHeat = smoothstep(openingTime, strandEnd - .10, starSettled);
     const goldSurface = smoothstep(starHeat, .43, .94);
