@@ -84,11 +84,13 @@ h1 {
 }
 h1 em {
   display: inline-block;
-  color: #f5c9a6;
+  color: #f6e8d8;
   font-family: 'Kaiti SC', KaiTi, STKaiti, 'Kaiti TC', 'Songti SC', SimSun, serif;
+  font-size: .88em;
   font-style: normal;
   font-weight: inherit;
-  transform: skewX(-6deg);
+  letter-spacing: .015em;
+  transform: skewX(-8deg);
 }
 .divider { width: 3rem; height: 1px; background: #e7ba8e80; margin-block: 1.65rem 1.25rem; }
 .greeting p {
