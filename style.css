@@ -131,7 +131,7 @@ h1 em {
 .controls-hint > span { gap: .4rem; }
 .controls-hint .touch, .play-icon, button[aria-pressed="true"] .pause-icon { display: none; }
 button[aria-pressed="true"] .play-icon { display: block; }
-.actions { gap: .5rem; }
+.actions { flex: none; gap: .5rem; }
 button {
   pointer-events: auto;
   display: grid;
@@ -144,6 +144,14 @@ button {
   color: var(--ivory);
   background: #10111ac8;
   cursor: pointer;
+}
+.replay-button {
+  width: auto;
+  padding-inline: .81rem;
+  border-radius: 999px;
+  font-family: inherit;
+  font-size: .875rem;
+  font-weight: 500;
 }
 button:hover { background: #3b292f; border-color: var(--gold); }
 button:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px; }
@@ -160,6 +168,11 @@ svg { width: 1.13rem; height: 1.13rem; fill: none; stroke: currentColor; stroke-
   .greeting p { font-size: 1.25rem; line-height: 1.1; }
   .controls-hint { flex-wrap: wrap; gap: .25rem .8rem; }
   .scene-tools { gap: .5rem; }
+}
+
+@media (max-width: 360px) and (orientation: portrait) {
+  .scene-tools { flex-wrap: wrap; justify-content: center; }
+  .controls-hint { justify-content: center; }
 }
 
 @media (max-height: 450px) and (orientation: landscape) {

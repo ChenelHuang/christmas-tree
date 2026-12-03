@@ -4,6 +4,7 @@ const canvas = document.querySelector('#scene');
 const forest = document.querySelector('#forest');
 const snowButton = document.querySelector('#snow-toggle');
 const resetButton = document.querySelector('#reset-view');
+const replayButton = document.querySelector('#replay-opening');
 const greeting = document.querySelector('.greeting');
 const recipient = greeting.querySelector('h1 em');
 const headline = greeting.querySelector('.greeting-script');
@@ -504,7 +505,7 @@ function createParticleFlight(THREE, focalPixels, crownRadius) {
     position.needsUpdate = true;
     strength.needsUpdate = true;
   }
-  return {stream, leadIn, midClimbTime: (touchdown + crestTime) / 2, update};
+  return {stream, leadIn, touchdown, footAngle, midClimbTime: (touchdown + crestTime) / 2, update};
 }
 
 const winterSkyColor = `
@@ -513,6 +514,14 @@ const winterSkyColor = `
     vec3 zenith = vec3(.003, .006, .020);
     vec3 night = mix(horizon, zenith, smoothstep(-.04, .40, elevation));
     return mix(vec3(.0018, .0024, .0065), night, light);
+  }
+  float forestMist(vec2 location) {
+    float distanceFromTree = length(location);
+    float forestRange = smoothstep(44.0, 73.0, distanceFromTree)
+      * (1.0 - smoothstep(107.0, 155.0, distanceFromTree));
+    float wisps = .53 + .27 * sin(dot(location, vec2(.082, .061)) + .80 * sin(location.y * .087))
+      + .14 * cos(dot(location, vec2(-.043, .131)));
+    return forestRange * wisps;
   }
 `;
 
@@ -754,7 +763,14 @@ function addWinterBackdrop(THREE, scene, nightLight) {
       varying float height;
       void main() {
         height = position.y;
-        world = (modelMatrix * instanceMatrix * vec4(position, 1.0)).xyz;
+        vec2 root = instanceMatrix[3].xz;
+        float seed = fract(sin(dot(root, vec2(45.2, 77.1))) * 37121.7);
+        float phase = 6.283185 * seed;
+        vec3 profile = position;
+        profile.x *= .91 + .28 * sin(5.1 * height + phase) + .13 * sin(16.2 * height - phase);
+        profile.x += .03 * sin(8.2 * height + phase) * height;
+        profile.y += .027 * sin(11.0 * height + phase) * sin(3.14159 * height);
+        world = (modelMatrix * instanceMatrix * vec4(profile, 1.0)).xyz;
         gl_Position = projectionMatrix * viewMatrix * vec4(world, 1.0);
       }
     `,
@@ -767,9 +783,11 @@ function addWinterBackdrop(THREE, scene, nightLight) {
         vec3 ray = world - cameraPosition;
         float haze = mix(.12, .86, smoothstep(49.0, 151.0, length(ray)));
         haze = mix(haze, .91, .63 * (1.0 - smoothstep(0.0, .44, height)));
-        vec3 silhouette = winterSky(normalize(ray).y, nightLight) * .33;
-        vec3 color = mix(silhouette, winterSky(normalize(ray).y, nightLight), haze);
-        gl_FragColor = vec4(color, smoothstep(.02, .39, height));
+        vec3 sky = winterSky(normalize(ray).y, nightLight);
+        float mist = forestMist(world.xz) * (1.0 - smoothstep(.25, 3.36, world.y));
+        vec3 color = mix(sky * .33, sky, haze);
+        color += vec3(.007, .011, .020) * mist * nightLight;
+        gl_FragColor = vec4(color, smoothstep(.02, .39, height) * (1.0 - .38 * mist));
         #include <colorspace_fragment>
       }
     `,
@@ -1394,6 +1412,7 @@ function createWinterScene(THREE, renderer) {
   const skyUniforms = addWinterBackdrop(THREE, scene, nightLight);
   const auroraTrail = addAuroraTrail(THREE, scene, skyUniforms);
   const groundLight = {value: 0};
+  const gifts = [];
   const giftShadows = [];
   const ground = new THREE.Mesh(new THREE.CircleGeometry(228, 96), new THREE.ShaderMaterial({
     uniforms: {giftShadows: {value: giftShadows}, nightLight, groundLight},
@@ -1405,7 +1424,7 @@ function createWinterScene(THREE, renderer) {
       }
     `,
     fragmentShader: `
-      uniform vec3 giftShadows[7];
+      uniform vec4 giftShadows[7];
       uniform float nightLight, groundLight;
       varying vec2 terrain;
       ${winterSkyColor}
@@ -1434,7 +1453,8 @@ function createWinterScene(THREE, renderer) {
         for (int i = 0; i < 7; i++) {
           vec2 offset = (terrain - giftShadows[i].xy) / giftShadows[i].z;
           float distanceSquared = dot(offset, offset);
-          shadow = max(shadow, .39 * exp(-.94 * distanceSquared) + .29 * exp(-3.2 * distanceSquared));
+          float giftShadow = .39 * exp(-.94 * distanceSquared) + .29 * exp(-3.2 * distanceSquared);
+          shadow = max(shadow, giftShadows[i].w * giftShadow);
         }
 
         float drifts = snowSurface(terrain * .18).x - .5;
@@ -1461,7 +1481,11 @@ function createWinterScene(THREE, renderer) {
           + (vec3(.345, .250, .231) - coolSnow) * lamplight * (1.0 - shadow);
         snow = snow * (1.0 + grainShade) + vec3(.068, .059, .049) * grainGlint * lamplight;
         vec3 haze = winterSky(normalize(ray).y, nightLight);
-        gl_FragColor = vec4(mix(snow, haze, smoothstep(23.0, 139.0, viewDistance)), 1.0);
+        float distanceHaze = smoothstep(23.0, 139.0, viewDistance);
+        float mist = .31 * forestMist(vec2(terrain.x, -terrain.y)) * nightLight;
+        vec3 color = mix(snow, haze, distanceHaze);
+        color = mix(color, haze + vec3(.014, .020, .034), mist);
+        gl_FragColor = vec4(color, 1.0);
         #include <colorspace_fragment>
       }
     `,
@@ -1473,12 +1497,16 @@ function createWinterScene(THREE, renderer) {
 
   const wrapColors = [0x76233e, 0x4f2536, 0xc59b7f, 0x93565d, 0x573650];
   function present(x, z, width, height, depth, rotation, color, ribbonColor) {
-    giftShadows.push(new THREE.Vector3(x, -z, Math.max(width, depth) * .74));
+    const shadow = new THREE.Vector4(x, -z, Math.max(width, depth) * .74, 0);
+    giftShadows.push(shadow);
     const gift = new THREE.Group();
+    gift.name = 'Gift box';
     gift.position.set(x, -.065, z);
     gift.rotation.y = rotation;
     const wrapping = new THREE.MeshStandardMaterial({color, roughness: .83});
-    const ribbon = new THREE.MeshStandardMaterial({color: ribbonColor, roughness: .4, metalness: .39, envMap: reflectionTexture});
+    const ribbon = new THREE.MeshStandardMaterial({
+      color: ribbonColor, roughness: .4, metalness: .39, envMap: reflectionTexture, emissive: 0xaed1ff, emissiveIntensity: 0,
+    });
     function box(w, h, d, y, material) {
       const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material);
       mesh.position.y = y;
@@ -1497,6 +1525,24 @@ function createWinterScene(THREE, renderer) {
       );
       gift.add(new THREE.Mesh(new THREE.TubeGeometry(bow, 18, width * .021, 6), ribbon));
     }
+    const corners = [];
+    const lidY = height * 1.007;
+    for (const side of [-1, 1]) {
+      for (const end of [-1, 1]) {
+        const cornerX = side * width * .516;
+        const cornerZ = end * depth * .516;
+        corners.push(cornerX, lidY, cornerZ, cornerX * .73, lidY, cornerZ,
+          cornerX, lidY, cornerZ, cornerX, lidY, cornerZ * .70);
+      }
+    }
+    const cornerGeometry = new THREE.BufferGeometry();
+    cornerGeometry.setAttribute('position', new THREE.Float32BufferAttribute(corners, 3));
+    const glint = new THREE.LineSegments(cornerGeometry, new THREE.LineBasicMaterial({
+      color: 0xcedfff, transparent: true, opacity: 0, depthWrite: false, toneMapped: false,
+    }));
+    gift.add(glint);
+    const phase = THREE.MathUtils.euclideanModulo(Math.atan2(z, x) - wind.footAngle, TAU) / TAU;
+    gifts.push({gift, wrapping, ribbon, glint, shadow, arrival: wind.touchdown + .68 * phase});
     scene.add(gift);
   }
   present(-1.26, 1.19, .83, .51, .60, -.23, wrapColors[0], 0xf1be7c);
@@ -1621,6 +1667,27 @@ function createWinterScene(THREE, renderer) {
     crownUniforms.opening.value = openingTime;
     branches.visible = openingTime < treeSettled;
     crestDust.visible = openingTime > .53 && openingTime < 4.31;
+
+    for (const {gift, wrapping, ribbon, glint, shadow, arrival} of gifts) {
+      const sinceSweep = openingTime - arrival;
+      const wrapOpacity = smoothstep(sinceSweep, .11, .73);
+      const ribbonOpacity = smoothstep(sinceSweep, 0, .45);
+      const shine = smoothstep(sinceSweep, .015, .24) * (1 - smoothstep(sinceSweep, .34, .94));
+      gift.visible = ribbonOpacity > 0;
+      glint.visible = shine > 0;
+      glint.material.opacity = .36 * shine;
+      ribbon.emissiveIntensity = 6.1 * shine;
+      shadow.w = wrapOpacity;
+      for (const [material, opacity] of [[wrapping, wrapOpacity], [ribbon, ribbonOpacity]]) {
+        material.opacity = opacity;
+        const transparent = opacity < 1;
+        if (material.transparent !== transparent) {
+          material.transparent = transparent;
+          material.depthWrite = !transparent;
+          material.needsUpdate = true;
+        }
+      }
+    }
 
     const wireTime = Math.max(0, openingTime - climbLightsAt);
     const pathProgress = clamp(wireTime / travelTime, 0, 1);
@@ -1877,6 +1944,19 @@ function createWinterScene(THREE, renderer) {
   let last;
   document.addEventListener('visibilitychange', () => { last = undefined; });
   let time = 0;
+  replayButton.addEventListener('click', () => {
+    Object.assign(view, home);
+    Object.assign(goal, home);
+    openingTime = -wind.leadIn;
+    last = undefined;
+    time = 0;
+    paused = false;
+    lightTree();
+    wind.update(openingTime);
+    updatePause();
+    needsRender = true;
+  });
+
   function animate(now) {
     requestAnimationFrame(animate);
     const elapsed = last === undefined ? 0 : Math.max(0, (now - last) / 1000);
@@ -1919,7 +1999,7 @@ try {
 } catch (error) {
   document.documentElement.classList.remove('scene-pending');
   document.querySelector('#scene-error').hidden = false;
-  snowButton.disabled = resetButton.disabled = true;
+  snowButton.disabled = resetButton.disabled = replayButton.disabled = true;
   canvas.removeAttribute('tabindex');
   const {clientWidth, clientHeight} = canvas;
   drawForest(clientWidth, clientHeight, 1, clientWidth <= 900 && clientHeight > clientWidth ? .5 : .68);
