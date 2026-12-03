@@ -411,7 +411,7 @@ function createParticleFlight(THREE, focalPixels, crownRadius) {
   const leadIn = 2.56;
   const touchdown = .14;
   const crestTime = 4.26;
-  const afterglow = .82;
+  const afterglow = 1.10;
   const footAngle = 1.46;
   const footHeight = .70;
   const footRadius = crownRadius(footHeight) + .15;
@@ -442,10 +442,10 @@ function createParticleFlight(THREE, focalPixels, crownRadius) {
   });
 
   const random = seededRandom(43051);
-  const motes = Array.from({length: 370}, () => ({
-    delay: afterglow * Math.pow(random(), 1.75),
+  const motes = Array.from({length: 710}, () => ({
+    delay: afterglow * Math.pow(random(), 1.55),
     phase: random() * TAU,
-    scale: .037 + .125 * Math.pow(random(), 3.8),
+    scale: .044 + .138 * Math.pow(random(), 3.55),
     life: .48 + .52 * random(),
   }));
   const geometry = new THREE.BufferGeometry();
@@ -474,8 +474,8 @@ function createParticleFlight(THREE, focalPixels, crownRadius) {
       varying float light, tint;
       void main() {
         float r = length(gl_PointCoord - .5) * 2.0;
-        vec3 ice = mix(vec3(.49, .70, 1.0), vec3(.89, .94, 1.0), tint);
-        float falloff = exp(-4.6 * r * r) * (1.0 - smoothstep(.56, 1.0, r));
+        vec3 ice = mix(vec3(.51, .69, 1.0), vec3(.91, .95, 1.0), tint);
+        float falloff = exp(-3.9 * r * r) * (1.0 - smoothstep(.59, 1.0, r));
         gl_FragColor = vec4(ice, light * falloff);
       }
     `,
@@ -493,13 +493,13 @@ function createParticleFlight(THREE, focalPixels, crownRadius) {
       const previous = route[Math.floor(sample)];
       const next = route[Math.min(sampleCount, Math.floor(sample) + 1)];
       const between = sample % 1;
-      const drift = .026 + delay * .42;
+      const drift = .043 + delay * .56;
       position.setXYZ(index, lerp(previous.x, next.x, between) + drift * Math.cos(phase + .9 * time),
         lerp(previous.y, next.y, between) + drift * Math.sin(phase * 1.93 + 1.2 * time),
         lerp(previous.z, next.z, between) + drift * Math.sin(phase - .84 * time));
       const birth = smoothstep(moment, firstTime, firstTime + .18);
-      const fade = 1 - smoothstep(moment, crestTime - .39, crestTime);
-      strength.setX(index, birth * fade * life * (.92 - .70 * delay / afterglow));
+      const fade = 1 - smoothstep(moment, crestTime - .49, crestTime);
+      strength.setX(index, birth * fade * life * (1.02 - .66 * delay / afterglow));
     });
     position.needsUpdate = true;
     strength.needsUpdate = true;
@@ -640,9 +640,9 @@ function createWinterScene(THREE, renderer) {
         float revealed = evergreenAt(position, opening);
         light = twinkle * body * mix(.38, 1.0, gathered) * flock
           * (1.0 - revealed) * (1.0 + 1.75 * crest * edgeGlow)
-          + .24 * crest * edgeGlow * grain * grain;
+          + .36 * crest * edgeGlow * grain * grain;
         heat = smoothstep(-.15, 1.1, lightHeight - position.y);
-        float sparkleSize = .023 + .018 * grain + .064 * pow(grain, 16.0) + .030 * crest * edgeGlow * grain;
+        float sparkleSize = .023 + .018 * grain + .064 * pow(grain, 16.0) + .039 * crest * edgeGlow * grain;
         gl_PointSize = clamp(focalPixels * sparkleSize / max(.9, -view.z), 1.15, 9.5);
         gl_Position = projectionMatrix * view;
       }
@@ -677,16 +677,16 @@ function createWinterScene(THREE, renderer) {
       void main() {
         float angle = position.x * 6.2831853 + opening * 1.14;
         float centerY = .48 + (opening - .75) / .46;
-        float y = centerY + .74 * (position.y - .5) + .22 * sin(angle * 2.0 + position.z * 4.0);
+        float y = centerY + .85 * (position.y - .5) + .24 * sin(angle * 2.0 + position.z * 4.0);
         float radius = .055 + 2.72 * pow(max(0.0, (7.05 - y) / 6.42), .87);
         radius *= .81 + .42 * position.z;
-        float gust = .09 + .31 * position.y;
+        float gust = .09 + .41 * position.y;
         vec3 point = vec3(cos(angle) * (radius + gust), y, sin(angle) * (radius + gust));
         vec4 view = modelViewMatrix * vec4(point, 1.0);
         float sweep = .33 + .67 * pow(.5 + .5 * sin(angle * 3.0 - opening * 1.5), 2.0);
         light = smoothstep(.53, 1.04, opening) * (1.0 - smoothstep(3.65, 4.31, opening))
-          * sweep * (.26 + .74 * position.z);
-        gl_PointSize = clamp(focalPixels * (.042 + .085 * pow(position.y, 4.0)) / max(.8, -view.z), 1.4, 9.0);
+          * sweep * (.34 + .76 * position.z);
+        gl_PointSize = clamp(focalPixels * (.045 + .095 * pow(position.y, 4.0)) / max(.8, -view.z), 1.4, 10.0);
         gl_Position = projectionMatrix * view;
       }
     `,
