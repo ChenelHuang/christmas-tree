@@ -1135,12 +1135,12 @@ function createWinterScene(THREE, renderer) {
   reflectionTexture.colorSpace = THREE.SRGBColorSpace;
   reflectionTexture.mapping = THREE.EquirectangularReflectionMapping;
   const baubleMaterials = [
-    [0x5f1424, 0xff5438], [0x8f263c, 0xff6551], [0xeab296, 0xffb180],
-    [0xe6ae62, 0xffc470], [0xefe0be, 0xffecd1], [0x6e2038, 0xff563f],
-  ].map(([color, emissive]) => new THREE.MeshStandardMaterial({
-    color, emissive, emissiveIntensity: 0, roughness: .47, metalness: .16,
+    [0x5f1424, 0xff5438, .31, 1.19], [0x8f263c, 0xff6551, .34, 1.16], [0xeab296, 0xffb180, .43, 1.02],
+    [0xe6ae62, 0xffc470, .36, 1.08], [0xefe0be, 0xffecd1, .50, .79], [0x6e2038, 0xff563f, .34, 1.18],
+  ].map(([color, emissive, roughness, glow]) => ({glow, material: new THREE.MeshStandardMaterial({
+    color, emissive, emissiveIntensity: 0, roughness, metalness: .16,
     envMap: reflectionTexture, envMapIntensity: .55,
-  }));
+  })}));
   const gold = new THREE.MeshStandardMaterial({color: 0xf0bc75, roughness: .33, metalness: .61, envMap: reflectionTexture});
   const ornamentGeometry = new THREE.SphereGeometry(1, 21, 14);
   const capGeometry = new THREE.CylinderGeometry(.038, .046, .049, 12);
@@ -1163,15 +1163,20 @@ function createWinterScene(THREE, renderer) {
     const position = hook.clone();
     position.y -= size * 1.08 + .12;
     position.add(positionAlong(angle, size * .30, 0));
-    const material = baubleMaterials[i % baubleMaterials.length].clone();
+    const finish = baubleMaterials[i % baubleMaterials.length];
+    const material = finish.material.clone();
     material.alphaHash = true;
     material.onBeforeCompile = shader => {
       shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>', `
         #include <emissivemap_fragment>
         vec3 glassEye = normalize(vViewPosition);
-        vec3 brightSide = normalize(glassEye + vec3(-.25, .33, 0.0));
-        float glassDiffusion = pow(max(dot(normal, brightSide), 0.0), 1.45);
-        totalEmissiveRadiance *= .48 + .52 * glassDiffusion;
+        vec3 brightSide = normalize(glassEye + vec3(-.35, .43, 0.0));
+        float facing = max(dot(normal, glassEye), 0.0);
+        float glowFacing = max(dot(normal, brightSide), 0.0);
+        float centerGlow = pow(glowFacing, 3.5);
+        float glazedRim = pow(1.0 - facing, 3.4) * smoothstep(.01, .22, facing);
+        float rimLight = .45 + .55 * max(dot(normal, normalize(vec3(-.36, .82, .42))), 0.0);
+        totalEmissiveRadiance *= .20 + .53 * centerGlow + .25 * pow(glowFacing, 1.35) + .30 * glazedRim * rimLight;
       `);
     };
     const capGold = gold.clone();
@@ -1197,7 +1202,8 @@ function createWinterScene(THREE, renderer) {
     const {start, baseHeight, secondsPerUnit, overlap} = branchReveal;
     const twigArrival = start + Math.max(0, hook.y - baseHeight) * secondsPerUnit + overlap
       + .11 * Math.sin(hook.x * 5.7 + hook.z * 4.3 + hook.y * 1.2);
-    ornaments.push({index: i, ornament, material, capGold, cord, twigArrival, distance: closestBulb.distance});
+    ornaments.push({index: i, ornament, material, capGold, cord, twigArrival,
+      distance: closestBulb.distance, glow: finish.glow});
     if (i % 5 === 0 || i % 7 === 0) {
       const band = new THREE.Mesh(bandGeometry, capGold);
       band.position.copy(position);
@@ -1221,24 +1227,27 @@ function createWinterScene(THREE, renderer) {
       uniform float focalPixels;
       attribute float glassRadius, lampHeat;
       attribute vec3 glassTint;
-      varying float brightness;
+      varying float brightness, glassEdge;
       varying vec3 hue;
       void main() {
         vec4 eye = modelViewMatrix * vec4(position, 1.0);
         eye.z += glassRadius * 1.032;
-        gl_PointSize = clamp(focalPixels * glassRadius * 6.8 / max(1.0, -eye.z), 3.0, 72.0);
+        float projectedRadius = focalPixels * glassRadius / max(1.0, -eye.z);
+        gl_PointSize = clamp(projectedRadius * 6.3, 3.0, 72.0);
+        glassEdge = 2.0 * projectedRadius / gl_PointSize;
         gl_Position = projectionMatrix * eye;
         hue = glassTint;
         brightness = lampHeat;
       }
     `,
     fragmentShader: `
-      varying float brightness;
+      varying float brightness, glassEdge;
       varying vec3 hue;
       void main() {
         float r = length(gl_PointCoord - .5) * 2.0;
-        float blur = exp(-4.6 * r * r) * (1.0 - smoothstep(.59, 1.0, r));
-        gl_FragColor = vec4(hue, brightness * blur * .37);
+        float blur = exp(-4.4 * r * r) * (1.0 - smoothstep(.59, 1.0, r));
+        float outsideGlass = smoothstep(.51 * glassEdge, 1.04 * glassEdge, r);
+        gl_FragColor = vec4(hue, brightness * blur * mix(.035, .28, outsideGlass));
         #include <colorspace_fragment>
       }
     `,
@@ -1581,9 +1590,13 @@ function createWinterScene(THREE, renderer) {
   const snowSizes = new Float32Array(snowCount);
   const snowPhases = new Float32Array(snowCount);
   const snowSpeeds = new Float32Array(snowCount);
+  const snowCrystals = new Float32Array(snowCount);
   for (let i = 0; i < snowCount; i++) {
     snowPositions.set([(random() - .5) * 30, random() * 14 - .16, (random() - .5) * 27], i * 3);
-    snowSizes[i] = random() < .10 ? .107 + random() * .18 : .020 + random() * .067;
+    const crystal = random() < .028;
+    const size = random();
+    snowSizes[i] = crystal ? .104 + .13 * size : .023 + .077 * Math.pow(size, 1.28);
+    snowCrystals[i] = Number(crystal);
     snowPhases[i] = random() * TAU;
     snowSpeeds[i] = .115 + random() * .24;
   }
@@ -1592,23 +1605,26 @@ function createWinterScene(THREE, renderer) {
   snowGeometry.setAttribute('diameter', new THREE.BufferAttribute(snowSizes, 1));
   snowGeometry.setAttribute('phase', new THREE.BufferAttribute(snowPhases, 1));
   snowGeometry.setAttribute('speed', new THREE.BufferAttribute(snowSpeeds, 1));
+  snowGeometry.setAttribute('crystalDetail', new THREE.BufferAttribute(snowCrystals, 1));
   const snowUniforms = {time: {value: 0}, focalPixels: {value: 1}, crystal: {value: new THREE.CanvasTexture(snowTexture)},
     brightness: {value: 0}, focusDistance: {value: 15}};
   const snowMaterial = new THREE.ShaderMaterial({
     uniforms: snowUniforms, transparent: true, depthWrite: false,
     vertexShader: `
       uniform float time, focalPixels, brightness, focusDistance;
-      attribute float diameter, phase, speed;
-      varying float size, spin, strength, softness;
+      attribute float diameter, phase, speed, crystalDetail;
+      varying float spin, strength, softness, crystalShape;
       void main() {
         vec3 point = position;
         point.y = mod(point.y + .16 - time * speed, 14.0) - .16;
-        point.x += sin(time * .41 + phase + point.y * .39) * (.21 + speed * .44) + .13 * sin(time * .21 + phase);
-        point.z += .24 * cos(time * .26 + phase);
+        float breeze = .38 * sin(time * .25 + point.y * .21);
+        point.x += breeze + sin(time * .37 + phase + point.y * .39) * (.16 + speed * .42);
+        point.z += .17 * cos(time * .28 + phase + point.y * .24);
         vec4 eye = modelViewMatrix * vec4(point, 1.0);
-        size = clamp(focalPixels * diameter / max(.5, -eye.z), 1.05, 36.0);
+        float size = clamp(focalPixels * diameter / max(.5, -eye.z), 1.05, 34.0);
         gl_PointSize = size;
-        spin = phase + time * (.14 + speed * .23);
+        spin = phase + time * (.065 + speed * .16);
+        crystalShape = crystalDetail * smoothstep(6.5, 12.0, size);
         float depthRatio = -eye.z / focusDistance;
         softness = max(1.0 - smoothstep(.36, .83, depthRatio), .82 * smoothstep(1.12, 1.82, depthRatio));
         strength = (.35 + .29 * sin(phase * 3.0)) * smoothstep(.55, 1.7, -eye.z)
@@ -1619,16 +1635,16 @@ function createWinterScene(THREE, renderer) {
     `,
     fragmentShader: `
       uniform sampler2D crystal;
-      varying float size, spin, strength, softness;
+      varying float spin, strength, softness, crystalShape;
       void main() {
         vec2 p = gl_PointCoord - .5;
         float radius = length(p) * 2.0;
         vec2 q = mat2(cos(spin), -sin(spin), sin(spin), cos(spin)) * p + .5;
         float shape = texture2D(crystal, q).a;
-        float dotAlpha = 1.0 - smoothstep(.14, .92, radius);
-        float bokeh = exp(-2.9 * radius * radius) * (1.0 - smoothstep(.65, 1.0, radius)) * .58;
-        float flake = mix(dotAlpha, shape, smoothstep(5.0, 11.0, size));
-        gl_FragColor = vec4(vec3(.82, .85, 1.0), strength * mix(flake, bokeh, softness));
+        float dotAlpha = exp(-2.2 * radius * radius) * (1.0 - smoothstep(.44, 1.0, radius));
+        float bokeh = exp(-2.9 * radius * radius) * (1.0 - smoothstep(.62, 1.0, radius)) * .50;
+        float flake = mix(dotAlpha, .83 * shape, crystalShape);
+        gl_FragColor = vec4(vec3(.86, .89, 1.0), strength * mix(flake, bokeh, softness));
       }
     `,
   });
@@ -1726,7 +1742,7 @@ function createWinterScene(THREE, renderer) {
     ribbonTip.material.opacity = .87 * head;
 
     // The hook follows the foliage reveal; the globe lights from within after the wire reaches it.
-    for (const {index, ornament, material, capGold, cord, twigArrival, distance} of ornaments) {
+    for (const {index, ornament, material, capGold, cord, twigArrival, distance, glow} of ornaments) {
       const revealed = smoothstep(openingTime, twigArrival + .24, twigArrival + branchReveal.duration + .08);
       ornament.visible = revealed > 0;
       material.opacity = revealed;
@@ -1737,7 +1753,7 @@ function createWinterScene(THREE, renderer) {
       const arrival = Math.max(wireArrival, twigArrival + .58);
       const lit = smoothstep(openingTime, arrival, arrival + .58);
       material.envMapIntensity = .30 + .31 * room;
-      material.emissiveIntensity = 1.46 * lit;
+      material.emissiveIntensity = glow * lit;
       glowLevels.setX(index, revealed * lit);
     }
     glowLevels.needsUpdate = true;
