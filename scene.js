@@ -1412,32 +1412,54 @@ function createWinterScene(THREE, renderer) {
       float hash(vec2 p) {
         return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
       }
-      float snowVariation(vec2 p) {
+      vec3 snowSurface(vec2 p) {
         vec2 cell = floor(p);
-        vec2 f = smoothstep(0.0, 1.0, fract(p));
-        return mix(mix(hash(cell), hash(cell + vec2(1.0, 0.0)), f.x),
-          mix(hash(cell + vec2(0.0, 1.0)), hash(cell + vec2(1.0)), f.x), f.y);
+        vec2 fraction = fract(p);
+        vec2 blend = smoothstep(0.0, 1.0, fraction);
+        vec2 slope = 6.0 * fraction * (1.0 - fraction);
+        float a = hash(cell);
+        float b = hash(cell + vec2(1.0, 0.0));
+        float c = hash(cell + vec2(0.0, 1.0));
+        float d = hash(cell + vec2(1.0));
+        float value = mix(mix(a, b, blend.x), mix(c, d, blend.x), blend.y);
+        return vec3(value, slope * vec2(mix(b - a, d - c, blend.y), mix(c - a, d - b, blend.x)));
       }
       void main() {
         vec3 ray = vec3(terrain.x, -.09, -terrain.y) - cameraPosition;
         float viewDistance = length(ray);
         float radius = length(terrain);
-        float warmth = exp(-.39 * length((terrain - vec2(-.65, -1.42)) * vec2(.79, .9)));
+        vec2 toTree = vec2(-.65, -1.42) - terrain;
+        float warmth = exp(-.39 * length(toTree * vec2(.79, .9)));
         float shadow = .59 * exp(-.44 * radius * radius);
         for (int i = 0; i < 7; i++) {
           vec2 offset = (terrain - giftShadows[i].xy) / giftShadows[i].z;
-          shadow = max(shadow, .63 * exp(-1.65 * dot(offset, offset)));
+          float distanceSquared = dot(offset, offset);
+          shadow = max(shadow, .39 * exp(-.94 * distanceSquared) + .29 * exp(-3.2 * distanceSquared));
         }
-        float grain = .010 * (hash(floor(terrain * 122.0)) - .5) * (1.0 - smoothstep(12.0, 27.0, viewDistance));
-        float drifts = snowVariation(terrain * vec2(.21, .37)) * .7
-          + snowVariation(terrain * .66) * .3 - .5;
-        vec3 coolSnow = vec3(.048, .056, .096) + drifts * .034;
-        vec3 darkSnow = (vec3(.0050, .0085, .017) + drifts * vec3(.007, .011, .016)) * (1.0 - .4 * shadow);
+
+        float drifts = snowSurface(terrain * .18).x - .5;
+        vec3 coolSnow = vec3(.051, .060, .098) + drifts * .012;
+        vec3 darkSnow = (vec3(.0050, .0085, .017) + drifts * vec3(.004, .006, .009)) * (1.0 - .4 * shadow);
         float bouncedLight = smoothstep(.05 + .13 * (1.0 - warmth), .94, groundLight);
         float lamplight = smoothstep(0.0, .90, groundLight) * warmth;
+
+        // Fade the fine relief as it becomes smaller than a pixel in the distance.
+        float footprint = max(length(dFdx(terrain)), length(dFdy(terrain)));
+        vec3 powder = snowSurface(terrain * 8.6);
+        float fineDetail = 1.0 - smoothstep(.28, .90, footprint * 8.6);
+        vec2 lightDirection = toTree / max(length(toTree), .20);
+        float windPacked = snowSurface(terrain * 2.6 + vec2(17.4, 13.2)).x - .5;
+        float grainShade = .084 * windPacked * (1.0 - smoothstep(.10, .33, footprint))
+          + .065 * (powder.x - .5) * fineDetail
+          + .097 * dot(powder.yz, lightDirection) * fineDetail * lamplight;
+        vec2 crystalCell = terrain * 22.0;
+        float crystal = hash(floor(crystalCell));
+        float grainGlint = smoothstep(.982, 1.0, crystal)
+          * (1.0 - smoothstep(.05, .32, length(fract(crystalCell) - .5)))
+          * (1.0 - smoothstep(.28, .80, footprint * 22.0));
         vec3 snow = mix(darkSnow, coolSnow * (1.0 - shadow), bouncedLight)
-          + (vec3(.37, .246, .222) - coolSnow) * lamplight * (1.0 - shadow)
-          + grain * mix(.30, 1.0, bouncedLight);
+          + (vec3(.345, .250, .231) - coolSnow) * lamplight * (1.0 - shadow);
+        snow = snow * (1.0 + grainShade) + vec3(.068, .059, .049) * grainGlint * lamplight;
         vec3 haze = winterSky(normalize(ray).y, nightLight);
         gl_FragColor = vec4(mix(snow, haze, smoothstep(23.0, 139.0, viewDistance)), 1.0);
         #include <colorspace_fragment>
