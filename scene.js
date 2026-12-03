@@ -546,14 +546,34 @@ function addWinterBackdrop(THREE, scene, nightLight) {
 
   // World-space layers make nearby stars shift a little faster as the camera orbits.
   const positions = [], grains = [], sizes = [];
+  function addStar(azimuth, height, radius, grain, diameter) {
+    const horizontal = radius * Math.sqrt(1 - height * height);
+    positions.push(Math.cos(azimuth) * horizontal, height * radius, Math.sin(azimuth) * horizontal);
+    grains.push(grain);
+    sizes.push(diameter);
+  }
   for (let i = 0; i < 2300; i++) {
     const azimuth = random() * TAU;
     const height = .030 + .97 * Math.pow(random(), 1.45);
     const radius = i < 520 ? 120 + 22 * random() : 180 + 58 * random();
-    const horizontal = radius * Math.sqrt(1 - height * height);
-    positions.push(Math.cos(azimuth) * horizontal, height * radius, Math.sin(azimuth) * horizontal);
-    grains.push(random());
-    sizes.push(1.12 + 4.15 * Math.pow(random(), 9));
+    addStar(azimuth, height, radius, random(), 1.54 + 4.55 * Math.pow(random(), 9));
+  }
+
+  // Fine stars gather in broad, irregular groups across the sky.
+  const clusterRandom = seededRandom(80472);
+  for (let group = 0; group < 10; group++) {
+    const azimuth = (group + .18 + .62 * clusterRandom()) / 10 * TAU;
+    const elevation = .12 + .095 * clusterRandom();
+    const breadth = .29 + .26 * clusterRandom();
+    const thickness = .058 + .038 * clusterRandom();
+    const count = 245 + Math.floor(220 * clusterRandom());
+    for (let i = 0; i < count; i++) {
+      const offset = breadth * (clusterRandom() + clusterRandom() - 1);
+      const height = elevation + .036 * Math.sin(4 * offset)
+        + thickness * (clusterRandom() + clusterRandom() - 1);
+      const radius = 166 + 66 * clusterRandom();
+      addStar(azimuth + offset, height, radius, clusterRandom(), 1.32 + 2.32 * Math.pow(clusterRandom(), 4.2));
+    }
   }
   const starGeometry = new THREE.BufferGeometry();
   starGeometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
@@ -568,8 +588,9 @@ function addWinterBackdrop(THREE, scene, nightLight) {
       varying float strength, tint, flare;
       void main() {
         float twinkle = .84 + .16 * sin(time * (.48 + .8 * grain) + grain * 37.0);
-        flare = smoothstep(3.1, 4.9, diameter);
-        strength = (.37 + .62 * flare) * twinkle * nightLight * smoothstep(.0, .16, position.y / length(position));
+        flare = smoothstep(3.6, 5.2, diameter);
+        float brightness = .27 + .29 * smoothstep(1.24, 1.58, diameter) + .43 * flare;
+        strength = brightness * twinkle * nightLight * smoothstep(.008, .105, position.y / length(position));
         tint = grain;
         gl_PointSize = density * diameter;
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
@@ -580,10 +601,10 @@ function addWinterBackdrop(THREE, scene, nightLight) {
       void main() {
         vec2 p = abs(gl_PointCoord * 2.0 - 1.0);
         float r = length(p);
-        float core = exp(-4.5 * r * r) * (1.0 - smoothstep(.72, 1.0, r));
-        float rays = exp(-24.0 * min(p.x, p.y)) * (1.0 - smoothstep(.22, .94, r));
-        vec3 color = mix(vec3(.58, .70, .96), vec3(1.0, .89, .72), tint * tint * .62);
-        gl_FragColor = vec4(color, (core + .29 * flare * rays) * strength);
+        float core = exp(-3.7 * r * r) * (1.0 - smoothstep(.66, 1.0, r));
+        float rays = exp(-16.0 * min(p.x, p.y)) * (1.0 - smoothstep(.25, .98, r));
+        vec3 color = mix(vec3(.66, .78, 1.0), vec3(1.0, .90, .76), tint * tint * .62);
+        gl_FragColor = vec4(color, min(1.0, core + .39 * flare * rays) * strength);
       }
     `,
   }));
