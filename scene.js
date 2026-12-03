@@ -516,9 +516,91 @@ const winterSkyColor = `
   }
 `;
 
+const auroraHandoff = -1.73;
+const auroraPath = `
+  vec3 curtainPath(float azimuth, float time, float later, float phase) {
+    float drift = time * mix(.23, -.16, later);
+    float bend = .049 * sin(3.0 * azimuth - drift + phase)
+      + .022 * sin(7.0 * azimuth + .73 * drift);
+    float along = azimuth + bend;
+    float curve = .112 + .058 * sin(2.0 * along + .8 + phase)
+      + .030 * sin(5.0 * along - .55 - .88 * drift)
+      + .015 * sin(11.0 * along + 1.8 * sin(3.0 * along + drift) + phase);
+    curve += .018 * sin(4.0 * azimuth + 1.37 * drift + phase);
+    return vec3(along, curve, drift);
+  }
+`;
+
+function addAuroraTrail(THREE, scene, uniforms) {
+  const random = seededRandom(54897);
+  const samples = [];
+  // Keep the central ribbon continuous and scatter the loose sparks behind it.
+  const ribbonSamples = 144;
+  for (let i = 0; i < ribbonSamples + 78; i++) {
+    const ribbon = i < ribbonSamples;
+    const scatter = ribbon ? .09 : 1;
+    const lag = ribbon ? i / (ribbonSamples - 1) * .42 : .045 + .41 * random();
+    samples.push(lag, (random() - .5) * .023 * scatter, (random() - .5) * .025 * scatter,
+      ribbon ? 5.1 + random() * 3.2 : 1.5 + 2.7 * random());
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(samples.length / 4 * 3), 3));
+  geometry.setAttribute('trailSeed', new THREE.Float32BufferAttribute(samples, 4));
+  const trail = new THREE.Points(geometry, new THREE.ShaderMaterial({
+    uniforms, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    vertexShader: `
+      uniform float time, density, auroraTrace;
+      attribute vec4 trailSeed;
+      varying float intensity, tint;
+      ${auroraPath}
+
+      void main() {
+        float lag = trailSeed.x;
+        float lifetime = auroraTrace - lag;
+        float progress = clamp(lifetime, 0.0, 1.0);
+        float loop = 12.56637 * (progress - .024 * sin(6.283185 * progress)) + 1.45;
+        float orbit = smoothstep(0.0, .16, progress) * (1.0 - smoothstep(.80, 1.0, progress));
+        float azimuth = mix(-1.82, ${auroraHandoff}, progress) + .091 * orbit * cos(loop);
+        float elevation = mix(.078, .112, progress) + .036 * orbit * sin(loop);
+        float endHeight = curtainPath(${auroraHandoff}, time, 0.0, 0.0).y;
+        elevation = mix(elevation, endHeight + .007, smoothstep(.79, 1.0, progress));
+        azimuth += trailSeed.y * (.4 + lag);
+        elevation += trailSeed.z * (.4 + lag);
+
+        // Recede into the same sky directions that the curtain shader uses.
+        float latitude = sqrt(1.0 - elevation * elevation);
+        vec3 ray = vec3(cos(azimuth) * latitude, elevation, sin(azimuth) * latitude);
+        vec3 world = cameraPosition + ray * 250.0;
+        gl_Position = projectionMatrix * viewMatrix * vec4(world, 1.0);
+        gl_PointSize = density * trailSeed.w * (1.10 - .55 * smoothstep(.06, .44, lag));
+        float fade = smoothstep(0.0, .09, lifetime) * (1.0 - smoothstep(1.0, 1.15, lifetime));
+        intensity = fade * (.23 + .13 * sin(4.0 * time + 44.0 * lag))
+          * (1.0 - smoothstep(.045, .45, lag));
+        tint = smoothstep(.02, .42, lag);
+      }
+    `,
+    fragmentShader: `
+      varying float intensity, tint;
+      void main() {
+        float radius = 2.0 * length(gl_PointCoord - .5);
+        float glow = (exp(-3.8 * radius * radius) + .28 * exp(-1.5 * radius * radius))
+          * (1.0 - smoothstep(.68, 1.0, radius));
+        vec3 color = mix(vec3(.57, 1.0, .91), vec3(.68, .50, 1.0), tint);
+        gl_FragColor = vec4(color, intensity * glow);
+      }
+    `,
+  }));
+  trail.name = 'Aurora opening trail';
+  trail.visible = false;
+  trail.frustumCulled = false;
+  trail.renderOrder = -4.5;
+  scene.add(trail);
+  return trail;
+}
+
 function addWinterBackdrop(THREE, scene, nightLight) {
   const random = seededRandom(42783);
-  const skyUniforms = {nightLight, time: {value: 0}, density: {value: 1}, aurora: {value: 0}};
+  const skyUniforms = {nightLight, time: {value: 0}, density: {value: 1}, aurora: {value: 0}, auroraTrace: {value: 0}};
   const sky = new THREE.Mesh(new THREE.SphereGeometry(285, 40, 24), new THREE.ShaderMaterial({
     uniforms: skyUniforms,
     side: THREE.BackSide,
@@ -534,17 +616,13 @@ function addWinterBackdrop(THREE, scene, nightLight) {
       uniform float nightLight, time, aurora;
       varying vec3 world;
       ${winterSkyColor}
+      ${auroraPath}
 
       vec3 auroraCurtain(float azimuth, float elevation, float later, float phase) {
-        float drift = time * mix(.23, -.16, later);
-        float bend = .049 * sin(3.0 * azimuth - drift + phase)
-          + .022 * sin(7.0 * azimuth + .73 * drift);
-        float along = azimuth + bend;
-        float curve = .112 + .058 * sin(2.0 * along + .8 + phase)
-          + .030 * sin(5.0 * along - .55 - .88 * drift)
-          + .015 * sin(11.0 * along + 1.8 * sin(3.0 * along + drift) + phase);
-        curve += .018 * sin(4.0 * azimuth + 1.37 * drift + phase);
-        float height = elevation - curve;
+        vec3 path = curtainPath(azimuth, time, later, phase);
+        float along = path.x;
+        float height = elevation - path.y;
+        float drift = path.z;
 
         // Each fold changes its height and fades at its own pace.
         float ripple = sin(8.0 * along + .65 * drift + phase);
@@ -556,11 +634,13 @@ function addWinterBackdrop(THREE, scene, nightLight) {
         float sweep = .5 + .5 * sin(3.0 * azimuth + phase + .7 + .48 * sin(4.0 * azimuth - drift));
         float variation = .5 + .5 * cos(7.0 * along + 2.1 + .49 * drift);
         float spread = .13 + .87 * smoothstep(.16, .82, .72 * sweep + .28 * variation);
-        float arrival = .17 * later + .24 * (.5 + .5 * sin(2.0 * azimuth + phase + .74));
+        float angularDistance = acos(clamp(cos(azimuth - ${auroraHandoff}), -1.0, 1.0));
+        float arrival = .16 * later + .50 * smoothstep(.0, 2.4, angularDistance);
         float reveal = smoothstep(arrival, 1.0, aurora);
         float violet = max(.48 * later, smoothstep(.009, .083, height + .011 * ripple));
         vec3 light = mix(vec3(.024, .184, .177), vec3(.111, .055, .239), violet);
-        return light * (veil * filament + .21 * trailingLight) * spread * reveal;
+        float mist = .12 * exp(-12.0 * abs(height - .025)) * (1.0 - reveal);
+        return light * (veil * filament + .21 * trailingLight + mist) * spread * reveal;
       }
 
       void main() {
@@ -1312,6 +1392,7 @@ function createWinterScene(THREE, renderer) {
 
   const nightLight = {value: 0};
   const skyUniforms = addWinterBackdrop(THREE, scene, nightLight);
+  const auroraTrail = addAuroraTrail(THREE, scene, skyUniforms);
   const giftShadows = [];
   const ground = new THREE.Mesh(new THREE.CircleGeometry(228, 96), new THREE.ShaderMaterial({
     uniforms: {giftShadows: {value: giftShadows}, nightLight},
@@ -1492,6 +1573,8 @@ function createWinterScene(THREE, renderer) {
   const englishStart = starSettled + .19;
   const nameStart = englishStart + 1.49;
   const openingDuration = nameStart + 1.22;
+  const auroraFlightDuration = 1.56;
+  const auroraUnfoldsAt = starSettled + auroraFlightDuration;
   const {clamp, lerp, smoothstep} = THREE.MathUtils;
   const lettering = createGreetingInk();
   const unlitGlass = new THREE.Color(0x100b16);
@@ -1565,7 +1648,10 @@ function createWinterScene(THREE, renderer) {
     glowLevels.needsUpdate = true;
 
     const starHeat = smoothstep(openingTime, strandEnd - .10, starSettled);
-    skyUniforms.aurora.value = smoothstep(openingTime, strandEnd - .10, starSettled + .55);
+    const trace = (openingTime - starSettled) / auroraFlightDuration;
+    skyUniforms.auroraTrace.value = trace;
+    auroraTrail.visible = trace > 0 && trace < 1.61;
+    skyUniforms.aurora.value = clamp((openingTime - auroraUnfoldsAt) / (openingDuration - auroraUnfoldsAt), 0, 1);
     const goldSurface = smoothstep(starHeat, .43, .94);
     starUniforms.heat.value = starHeat;
     starMaterial.opacity = goldSurface;
