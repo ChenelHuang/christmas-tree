@@ -535,21 +535,32 @@ function addWinterBackdrop(THREE, scene, nightLight) {
       varying vec3 world;
       ${winterSkyColor}
 
-      vec3 auroraCurtain(float azimuth, float elevation, float phase) {
-        float drift = time * .16;
-        float curve = .119 + .058 * sin(2.0 * azimuth + .8 + phase)
-          + .024 * sin(4.0 * azimuth - .55 + phase + .4 * drift)
-          + .021 * cos(7.0 * azimuth + phase - drift)
-          + .013 * sin(13.0 * azimuth + 1.6 * sin(3.0 * azimuth) + phase + .35 * drift);
+      vec3 auroraCurtain(float azimuth, float elevation, float later, float phase) {
+        float drift = time * mix(.23, -.16, later);
+        float bend = .049 * sin(3.0 * azimuth - drift + phase)
+          + .022 * sin(7.0 * azimuth + .73 * drift);
+        float along = azimuth + bend;
+        float curve = .112 + .058 * sin(2.0 * along + .8 + phase)
+          + .030 * sin(5.0 * along - .55 - .88 * drift)
+          + .015 * sin(11.0 * along + 1.8 * sin(3.0 * along + drift) + phase);
+        curve += .018 * sin(4.0 * azimuth + 1.37 * drift + phase);
         float height = elevation - curve;
-        float folds = pow(.5 + .5 * sin(39.0 * azimuth + 1.9 * sin(8.0 * azimuth + phase) + drift), 2.5);
-        float filaments = .28 + .55 * folds + .12 * sin(67.0 * azimuth - 1.4 * drift + phase);
-        float veil = smoothstep(-.009, .009, height) * exp(-mix(23.0, 12.0, folds) * max(0.0, height));
-        float hem = exp(-84.0 * abs(height + .002));
-        float spread = .34 + .66 * pow(.5 + .5 * sin(3.0 * azimuth + phase + .7), 2.0);
-        float violet = max(.44 * phase, smoothstep(.006, .076, height));
-        vec3 light = mix(vec3(.023, .187, .169), vec3(.109, .060, .232), violet);
-        return light * (veil * filaments + .30 * hem) * spread;
+
+        // Each fold changes its height and fades at its own pace.
+        float ripple = sin(8.0 * along + .65 * drift + phase);
+        float folds = pow(.5 + .5 * sin(37.0 * along + 2.4 * ripple + .7 * drift), 2.2);
+        float filament = .25 + .58 * folds + .13 * sin(63.0 * along - .85 * drift);
+        float softness = mix(.009, .020, .5 + .5 * ripple);
+        float veil = smoothstep(-softness, .009, height) * exp(-mix(25.0, 10.0, folds) * max(0.0, height));
+        float trailingLight = exp(-55.0 * abs(height + .003));
+        float sweep = .5 + .5 * sin(3.0 * azimuth + phase + .7 + .48 * sin(4.0 * azimuth - drift));
+        float variation = .5 + .5 * cos(7.0 * along + 2.1 + .49 * drift);
+        float spread = .13 + .87 * smoothstep(.16, .82, .72 * sweep + .28 * variation);
+        float arrival = .17 * later + .24 * (.5 + .5 * sin(2.0 * azimuth + phase + .74));
+        float reveal = smoothstep(arrival, 1.0, aurora);
+        float violet = max(.48 * later, smoothstep(.009, .083, height + .011 * ripple));
+        vec3 light = mix(vec3(.024, .184, .177), vec3(.111, .055, .239), violet);
+        return light * (veil * filament + .21 * trailingLight) * spread * reveal;
       }
 
       void main() {
@@ -557,9 +568,9 @@ function addWinterBackdrop(THREE, scene, nightLight) {
         vec3 skyColor = winterSky(direction.y, nightLight);
         if (aurora > .001) {
           float azimuth = atan(direction.z, direction.x);
-          vec3 curtains = auroraCurtain(azimuth, direction.y, 0.0)
-            + .45 * auroraCurtain(azimuth, direction.y - .081, 1.14);
-          skyColor += aurora * curtains * smoothstep(-.015, .045, direction.y);
+          vec3 curtains = auroraCurtain(azimuth, direction.y, 0.0, 0.0)
+            + .52 * auroraCurtain(azimuth, direction.y - .070, 1.0, 1.34);
+          skyColor += curtains * smoothstep(-.015, .045, direction.y);
         }
         gl_FragColor = vec4(skyColor, 1.0);
         #include <colorspace_fragment>
