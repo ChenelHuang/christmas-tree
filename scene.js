@@ -507,10 +507,163 @@ function createParticleFlight(THREE, focalPixels, crownRadius) {
   return {stream, leadIn, midClimbTime: (touchdown + crestTime) / 2, update};
 }
 
+const winterSkyColor = `
+  vec3 winterSky(float elevation, float light) {
+    vec3 horizon = vec3(.020, .025, .054);
+    vec3 zenith = vec3(.003, .006, .020);
+    vec3 night = mix(horizon, zenith, smoothstep(-.04, .40, elevation));
+    return mix(vec3(.0018, .0024, .0065), night, light);
+  }
+`;
+
+function addWinterBackdrop(THREE, scene, nightLight) {
+  const random = seededRandom(42783);
+  const sky = new THREE.Mesh(new THREE.SphereGeometry(285, 40, 24), new THREE.ShaderMaterial({
+    uniforms: {nightLight},
+    side: THREE.BackSide,
+    depthWrite: false,
+    vertexShader: `
+      varying vec3 world;
+      void main() {
+        world = (modelMatrix * vec4(position, 1.0)).xyz;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float nightLight;
+      varying vec3 world;
+      ${winterSkyColor}
+      void main() {
+        vec3 direction = normalize(world - cameraPosition);
+        gl_FragColor = vec4(winterSky(direction.y, nightLight), 1.0);
+        #include <colorspace_fragment>
+      }
+    `,
+  }));
+  sky.name = 'Winter sky dome';
+  sky.renderOrder = -10;
+  scene.add(sky);
+
+  // World-space layers make nearby stars shift a little faster as the camera orbits.
+  const positions = [], grains = [], sizes = [];
+  for (let i = 0; i < 2300; i++) {
+    const azimuth = random() * TAU;
+    const height = .030 + .97 * Math.pow(random(), 1.45);
+    const radius = i < 520 ? 120 + 22 * random() : 180 + 58 * random();
+    const horizontal = radius * Math.sqrt(1 - height * height);
+    positions.push(Math.cos(azimuth) * horizontal, height * radius, Math.sin(azimuth) * horizontal);
+    grains.push(random());
+    sizes.push(1.12 + 4.15 * Math.pow(random(), 9));
+  }
+  const starGeometry = new THREE.BufferGeometry();
+  starGeometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  starGeometry.setAttribute('grain', new THREE.Float32BufferAttribute(grains, 1));
+  starGeometry.setAttribute('diameter', new THREE.Float32BufferAttribute(sizes, 1));
+  const skyUniforms = {nightLight, time: {value: 0}, density: {value: 1}};
+  const stars = new THREE.Points(starGeometry, new THREE.ShaderMaterial({
+    uniforms: skyUniforms, transparent: true, depthWrite: false,
+    vertexShader: `
+      uniform float density, time, nightLight;
+      attribute float grain, diameter;
+      varying float strength, tint, flare;
+      void main() {
+        float twinkle = .84 + .16 * sin(time * (.48 + .8 * grain) + grain * 37.0);
+        flare = smoothstep(3.1, 4.9, diameter);
+        strength = (.37 + .62 * flare) * twinkle * nightLight * smoothstep(.0, .16, position.y / length(position));
+        tint = grain;
+        gl_PointSize = density * diameter;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      varying float strength, tint, flare;
+      void main() {
+        vec2 p = abs(gl_PointCoord * 2.0 - 1.0);
+        float r = length(p);
+        float core = exp(-4.5 * r * r) * (1.0 - smoothstep(.72, 1.0, r));
+        float rays = exp(-24.0 * min(p.x, p.y)) * (1.0 - smoothstep(.22, .94, r));
+        vec3 color = mix(vec3(.58, .70, .96), vec3(1.0, .89, .72), tint * tint * .62);
+        gl_FragColor = vec4(color, (core + .29 * flare * rays) * strength);
+      }
+    `,
+  }));
+  stars.name = 'Distant starlight';
+  stars.renderOrder = -5;
+  scene.add(stars);
+
+  const fir = new THREE.Shape();
+  fir.moveTo(0, 1);
+  for (const side of [1, -1]) {
+    const profile = [];
+    for (let tier = 1; tier <= 16; tier++) {
+      const progress = tier / 16;
+      const spread = .25 * Math.pow(progress, 1.10) * (.70 + .49 * random());
+      const height = .97 - .90 * progress + (random() - .5) * .017;
+      profile.push([side * spread * .38, height + .037], [side * spread * .82, height + .015],
+        [side * spread, height + .005], [side * spread * .73, height - .007]);
+    }
+    if (side === -1) profile.reverse();
+    for (const [x, y] of profile) fir.lineTo(x, y);
+    if (side === 1) {
+      fir.lineTo(.018, 0);
+      fir.lineTo(-.018, 0);
+    }
+  }
+  fir.closePath();
+  const pines = new THREE.InstancedMesh(new THREE.ShapeGeometry(fir), new THREE.ShaderMaterial({
+    uniforms: {nightLight}, side: THREE.DoubleSide, transparent: true, depthWrite: false,
+    vertexShader: `
+      varying vec3 world;
+      varying float height;
+      void main() {
+        height = position.y;
+        world = (modelMatrix * instanceMatrix * vec4(position, 1.0)).xyz;
+        gl_Position = projectionMatrix * viewMatrix * vec4(world, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float nightLight;
+      varying vec3 world;
+      varying float height;
+      ${winterSkyColor}
+      void main() {
+        vec3 ray = world - cameraPosition;
+        float haze = mix(.12, .86, smoothstep(49.0, 151.0, length(ray)));
+        haze = mix(haze, .91, .63 * (1.0 - smoothstep(0.0, .44, height)));
+        vec3 silhouette = winterSky(normalize(ray).y, nightLight) * .33;
+        vec3 color = mix(silhouette, winterSky(normalize(ray).y, nightLight), haze);
+        gl_FragColor = vec4(color, smoothstep(.02, .39, height));
+        #include <colorspace_fragment>
+      }
+    `,
+  }), 384);
+  pines.name = 'Distant pine forest';
+  pines.renderOrder = -4;
+  const tree = new THREE.Object3D();
+  let instance = 0;
+  for (const [radius, count, tall] of [[119, 80, 16], [89, 64, 13], [68, 48, 10]]) {
+    for (let i = 0; i < count; i++) {
+      const angle = (i + 1.55 * random()) / count * TAU;
+      const distance = radius + (random() - .5) * 14;
+      const height = tall * (.54 + .84 * random());
+      tree.position.set(Math.sin(angle) * distance, -.14, Math.cos(angle) * distance);
+      tree.scale.set(height * (.73 + .34 * random()), height, height);
+      tree.rotation.y = random() * TAU;
+      for (let face = 0; face < 2; face++) {
+        tree.updateMatrix();
+        pines.setMatrixAt(instance++, tree.matrix);
+        tree.rotation.y += Math.PI / 2;
+      }
+    }
+  }
+  scene.add(pines);
+  return skyUniforms;
+}
+
 function createWinterScene(THREE, renderer) {
   const random = seededRandom(214032);
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(39, 1, .1, 100);
+  const camera = new THREE.PerspectiveCamera(39, 1, .1, 380);
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
   const target = new THREE.Vector3(0, 3.67, 0);
   const home = {azimuth: .20, polar: 1.40, zoom: 1};
@@ -1100,11 +1253,11 @@ function createWinterScene(THREE, renderer) {
   });
   scene.add(new THREE.Points(lightGeometry, glowMaterial));
 
-  const groundLight = {value: 0};
+  const nightLight = {value: 0};
+  const skyUniforms = addWinterBackdrop(THREE, scene, nightLight);
   const giftShadows = [];
-  const ground = new THREE.Mesh(new THREE.CircleGeometry(7.7, 96), new THREE.ShaderMaterial({
-    uniforms: {giftShadows: {value: giftShadows}, nightLight: groundLight},
-    transparent: true, depthWrite: true,
+  const ground = new THREE.Mesh(new THREE.CircleGeometry(228, 96), new THREE.ShaderMaterial({
+    uniforms: {giftShadows: {value: giftShadows}, nightLight},
     vertexShader: `
       varying vec2 terrain;
       void main() {
@@ -1116,27 +1269,39 @@ function createWinterScene(THREE, renderer) {
       uniform vec3 giftShadows[7];
       uniform float nightLight;
       varying vec2 terrain;
+      ${winterSkyColor}
       float hash(vec2 p) {
         return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
       }
+      float snowVariation(vec2 p) {
+        vec2 cell = floor(p);
+        vec2 f = smoothstep(0.0, 1.0, fract(p));
+        return mix(mix(hash(cell), hash(cell + vec2(1.0, 0.0)), f.x),
+          mix(hash(cell + vec2(0.0, 1.0)), hash(cell + vec2(1.0)), f.x), f.y);
+      }
       void main() {
-        float radius = length(terrain + .13 * sin(terrain.yx * 2.1));
-        float edge = 1.0 - smoothstep(3.4, 7.56, radius);
+        vec3 ray = vec3(terrain.x, -.09, -terrain.y) - cameraPosition;
+        float viewDistance = length(ray);
+        float radius = length(terrain);
         float warmth = exp(-.39 * length((terrain - vec2(-.65, -1.42)) * vec2(.79, .9)));
         float shadow = .59 * exp(-.44 * radius * radius);
         for (int i = 0; i < 7; i++) {
           vec2 offset = (terrain - giftShadows[i].xy) / giftShadows[i].z;
           shadow = max(shadow, .63 * exp(-1.65 * dot(offset, offset)));
         }
-        float grain = .016 * (hash(floor(terrain * 148.0)) - .5);
-        float ripple = .011 * sin(terrain.y * 7.0 + sin(terrain.x * 2.0));
-        vec3 color = mix(vec3(.134, .141, .215), vec3(.39, .252, .212), warmth) * (1.0 - shadow);
-        if (edge < .009) discard;
-        gl_FragColor = vec4((color + grain + ripple) * mix(.28, 1.0, nightLight), edge * nightLight * .86);
+        float grain = .010 * (hash(floor(terrain * 122.0)) - .5) * (1.0 - smoothstep(12.0, 27.0, viewDistance));
+        float drifts = snowVariation(terrain * vec2(.21, .37)) * .7
+          + snowVariation(terrain * .66) * .3 - .5;
+        vec3 coolSnow = vec3(.048, .056, .096) + drifts * .034;
+        vec3 color = mix(coolSnow, vec3(.37, .246, .222), warmth) * (1.0 - shadow) + grain;
+        vec3 snow = mix(vec3(.0018, .0024, .0065), color, nightLight);
+        vec3 haze = winterSky(normalize(ray).y, nightLight);
+        gl_FragColor = vec4(mix(snow, haze, smoothstep(23.0, 139.0, viewDistance)), 1.0);
         #include <colorspace_fragment>
       }
     `,
   }));
+  ground.name = 'Snow-covered clearing';
   ground.rotation.x = -Math.PI / 2;
   ground.position.y = -.09;
   scene.add(ground);
@@ -1281,9 +1446,8 @@ function createWinterScene(THREE, renderer) {
     const strandLight = .32 * smoothstep(openingTime, climbLightsAt, starSettled + .19);
     const room = moonlight + strandLight;
     renderer.toneMappingExposure = lerp(.018, 1.04, room);
-    groundLight.value = room;
+    nightLight.value = room;
     snowUniforms.brightness.value = lerp(.014, .96, room);
-    card.style.setProperty('--sky-light', String(lerp(.019, 1, room)));
     card.style.setProperty('--frame-light', String(smoothstep(openingTime, 3.0, 5.73)));
     card.style.setProperty('--greeting-light', String(smoothstep(openingTime, starSettled - .16, englishStart + .42)));
     card.style.setProperty('--note-light', String(smoothstep(openingTime, nameStart - .43, nameStart + .46)));
@@ -1463,13 +1627,13 @@ function createWinterScene(THREE, renderer) {
     glowUniforms.focalPixels.value = focalPixels;
     snowUniforms.focalPixels.value = focalPixels;
     crownUniforms.focalPixels.value = focalPixels;
+    skyUniforms.density.value = pixelRatio;
     ribbonUniforms.viewport.value.set(canvas.width, canvas.height);
     inkDust.width = Math.round(viewportWidth * pixelRatio);
     inkDust.height = Math.round(viewportHeight * pixelRatio);
     inkCtx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
     lettering.english.resize();
     lettering.name.resize();
-    drawForest(viewportWidth, viewportHeight, Math.min(pixelRatio, 1.35), centerX);
     needsRender = true;
   }
 
@@ -1554,6 +1718,7 @@ function createWinterScene(THREE, renderer) {
       }
       time += delta;
       snowUniforms.time.value = time;
+      skyUniforms.time.value = time;
       glowUniforms.time.value = time;
       crownUniforms.clock.value = time;
     }

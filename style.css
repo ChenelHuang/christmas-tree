@@ -104,7 +104,6 @@ h1 em {
 .ink-dust { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .scene-pending .forest, .scene-pending .greeting,
 .scene-pending .frame, .scene-pending .scene-tools { opacity: 0; }
-.dream-sequence .forest { opacity: var(--sky-light); }
 .dream-sequence .frame { opacity: var(--frame-light); }
 .dream-sequence .scene-tools { opacity: var(--frame-light); }
 .dream-sequence .scene-tools:focus-within { opacity: 1; }
