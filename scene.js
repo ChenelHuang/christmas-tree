@@ -1261,14 +1261,15 @@ function createWinterScene(THREE, renderer) {
   snowfall.renderOrder = 5;
   scene.add(snowfall);
 
-  const firstBulbAt = 1.43;
+  const treeSettled = 4.9;
+  const firstBulbAt = treeSettled + .72;
   const travelTime = 3.66;
   const warmup = .22;
   const strandEnd = firstBulbAt + travelTime + warmup;
   const starSettled = strandEnd + .63;
-  const englishStart = 6.13;
-  const nameStart = 7.62;
-  const openingDuration = 8.84;
+  const englishStart = starSettled + .19;
+  const nameStart = englishStart + 1.49;
+  const openingDuration = nameStart + 1.22;
   const {clamp, lerp, smoothstep} = THREE.MathUtils;
   const lettering = createGreetingInk();
   const unlitGlass = new THREE.Color(0x100b16);
@@ -1276,16 +1277,18 @@ function createWinterScene(THREE, renderer) {
   const bulbColor = new THREE.Color();
   let openingTime = motion.matches ? openingDuration : -wind.leadIn;
   function lightTree() {
-    const room = smoothstep(openingTime, .65, starSettled + .19);
+    const moonlight = .68 * smoothstep(openingTime, .65, treeSettled);
+    const lamplight = .32 * smoothstep(openingTime, firstBulbAt, starSettled + .19);
+    const room = moonlight + lamplight;
     renderer.toneMappingExposure = lerp(.018, 1.04, room);
     groundLight.value = room;
     snowUniforms.brightness.value = lerp(.014, .96, room);
     card.style.setProperty('--sky-light', String(lerp(.019, 1, room)));
     card.style.setProperty('--frame-light', String(smoothstep(openingTime, 3.0, 5.73)));
-    card.style.setProperty('--greeting-light', String(smoothstep(openingTime, 5.78, 6.55)));
-    card.style.setProperty('--note-light', String(smoothstep(openingTime, 7.19, 8.08)));
+    card.style.setProperty('--greeting-light', String(smoothstep(openingTime, starSettled - .16, englishStart + .42)));
+    card.style.setProperty('--note-light', String(smoothstep(openingTime, nameStart - .43, nameStart + .46)));
     crownUniforms.opening.value = openingTime;
-    branches.visible = openingTime < 4.9;
+    branches.visible = openingTime < treeSettled;
     crestDust.visible = openingTime > .53 && openingTime < 4.31;
 
     const pathProgress = clamp((openingTime - firstBulbAt) / travelTime, 0, 1);
@@ -1315,7 +1318,7 @@ function createWinterScene(THREE, renderer) {
     const between = following.distance === lead.distance ? 0
       : clamp((pathProgress * wireLength - lead.distance) / (following.distance - lead.distance), 0, 1);
     travellingReflection.position.copy(lead.position).lerp(following.position, between);
-    const head = smoothstep(openingTime, firstBulbAt - .15, firstBulbAt + .09)
+    const head = smoothstep(openingTime, firstBulbAt, firstBulbAt + .20)
       * (1 - smoothstep(openingTime, strandEnd - .06, strandEnd + .28));
     travellingReflection.intensity = .55 * head;
     crownUniforms.lightHeight.value = travellingReflection.position.y;
@@ -1362,7 +1365,7 @@ function createWinterScene(THREE, renderer) {
   const starScreen = new THREE.Vector3();
   let dustDrawn = false;
   function drawStarDust() {
-    const flight = (openingTime - 5.67) / .85;
+    const flight = (openingTime - (starSettled - .27)) / .85;
     if (flight <= 0 || flight >= 1.3) {
       if (dustDrawn) inkCtx.clearRect(0, 0, viewportWidth, viewportHeight);
       dustDrawn = false;
