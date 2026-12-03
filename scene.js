@@ -138,6 +138,7 @@ function createWinterScene(THREE, renderer) {
 
   renderer.setClearColor(0x000000, 0);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.08;
 
   const hemisphere = new THREE.HemisphereLight(0xc4d9f1, 0x513236, 2.0);
   const moon = new THREE.DirectionalLight(0xc4ceff, 2.1);
@@ -400,18 +401,26 @@ function createWinterScene(THREE, renderer) {
   lightGeometry.setAttribute('tint', new THREE.Float32BufferAttribute(glows.flatMap(({tint}) => [tint.r, tint.g, tint.b]), 3));
   lightGeometry.setAttribute('diameter', new THREE.Float32BufferAttribute(glows.map(glow => glow.size), 1));
   lightGeometry.setAttribute('phase', new THREE.Float32BufferAttribute(glows.map(glow => glow.phase), 1));
-  const glowUniforms = {time: {value: 0}, focalPixels: {value: 1}, brightness: {value: 1}};
+  const lightFront = {value: 0};
+  const risingLight = `
+    uniform float lightFront;
+    float lightAtHeight(float height) {
+      return smoothstep(0.0, 1.45, lightFront - height);
+    }
+  `;
+  const glowUniforms = {time: {value: 0}, focalPixels: {value: 1}, lightFront};
   const glowMaterial = new THREE.ShaderMaterial({
     uniforms: glowUniforms, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
     vertexShader: `
-      uniform float time, focalPixels, brightness;
+      uniform float time, focalPixels;
+      ${risingLight}
       attribute vec3 tint;
       attribute float diameter, phase;
       varying vec3 vTint;
       varying float strength, flare;
       void main() {
         vec4 eye = modelViewMatrix * vec4(position, 1.0);
-        strength = brightness * (.80 + .20 * sin(time * .75 + phase));
+        strength = lightAtHeight(position.y) * (.80 + .20 * sin(time * .75 + phase));
         flare = smoothstep(.265, .29, diameter);
         gl_PointSize = clamp(focalPixels * diameter / -eye.z, 2.0, 54.0);
         gl_Position = projectionMatrix * eye;
@@ -591,17 +600,31 @@ function createWinterScene(THREE, renderer) {
 
   const openingDuration = 4.8;
   let openingTime = motion.matches ? openingDuration : 0;
-  const litBulbColor = bulbs.material.color.clone();
+  function shadeByHeight(shader) {
+    shader.uniforms.lightFront = lightFront;
+    shader.vertexShader = 'varying float vTreeHeight;\n' + shader.vertexShader.replace(
+      '#include <project_vertex>', `
+        #include <project_vertex>
+        vec4 treePosition = vec4(transformed, 1.0);
+        #ifdef USE_INSTANCING
+          treePosition = instanceMatrix * treePosition;
+        #endif
+        vTreeHeight = (modelMatrix * treePosition).y;`);
+    shader.fragmentShader = risingLight + '\nvarying float vTreeHeight;\n' + shader.fragmentShader.replace(
+      '#include <opaque_fragment>', `
+        outgoingLight *= mix(.014, 1.0, lightAtHeight(vTreeHeight));
+        #include <opaque_fragment>`);
+  }
+  scene.traverse(({material}) => {
+    if (material?.isMeshStandardMaterial || material?.isMeshLambertMaterial ||
+        material?.isMeshBasicMaterial || material?.isLineBasicMaterial) {
+      material.onBeforeCompile = shadeByHeight;
+    }
+  });
   function lightTree() {
-    const progress = openingTime / openingDuration;
-    const daylight = THREE.MathUtils.smoothstep(progress, 0, .84);
-    const strand = THREE.MathUtils.smoothstep(progress, .12, .90);
-    const topper = THREE.MathUtils.smoothstep(progress, .46, 1);
-    renderer.toneMappingExposure = .07 + 1.01 * daylight;
-    lamplight.intensity = .12 + 2.18 * daylight;
-    bulbs.material.color.copy(litBulbColor).multiplyScalar(.004 + .996 * strand);
-    glowUniforms.brightness.value = strand;
-    starHalo.material.opacity = .87 * topper;
+    // Travel in world space so orbiting or zooming keeps the light on the same branches.
+    lightFront.value = THREE.MathUtils.lerp(-.1, 9.35, openingTime / openingDuration);
+    starHalo.material.opacity = .87 * THREE.MathUtils.smoothstep(lightFront.value, star.position.y, 9.35);
   }
   lightTree();
 
