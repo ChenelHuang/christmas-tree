@@ -5,6 +5,7 @@ const forest = document.querySelector('#forest');
 const snowButton = document.querySelector('#snow-toggle');
 const resetButton = document.querySelector('#reset-view');
 const greeting = document.querySelector('.greeting');
+const recipient = greeting.querySelector('h1 em');
 const sceneTools = document.querySelector('.scene-tools');
 const TAU = 2 * Math.PI;
 
@@ -275,7 +276,7 @@ function createWinterScene(THREE, renderer) {
   for (let i = 0; i <= 810; i++) {
     const t = i / 810;
     const y = .74 + 5.98 * t + .065 * Math.sin(t * 13 * TAU);
-    const angle = t * strands * TAU;
+    const angle = 1.04 + t * strands * TAU;
     const radius = crownRadius(y) * (.92 + .045 * Math.cos(angle * 4 + 2.6)) + .068;
     const spot = positionAlong(angle, radius, y);
     if (thread.length) wireLength += spot.distanceTo(thread[thread.length - 1]);
@@ -302,6 +303,8 @@ function createWinterScene(THREE, renderer) {
     scene.add(light);
     return {light, index};
   });
+  const travellingReflection = new THREE.PointLight(0xffc78c, 0, 1.22);
+  scene.add(travellingReflection);
 
   // A tiny hand-painted environment gives the baubles soft window reflections.
   const reflections = document.createElement('canvas');
@@ -602,34 +605,106 @@ function createWinterScene(THREE, renderer) {
   snowfall.renderOrder = 5;
   scene.add(snowfall);
 
-  const firstBulbAt = .18;
+  const firstBulbAt = 2.42;
   const travelTime = 5.5;
   const warmup = .22;
   const strandEnd = firstBulbAt + travelTime + warmup;
-  const openingDuration = strandEnd + 1.25;
+  const starSettled = strandEnd + 1.25;
+  const sheenStart = starSettled + .18;
+  const openingDuration = sheenStart + 1.35;
+  const silver = new THREE.Color(0xdce9ff);
+  const warm = new THREE.Color(0xffcf83);
+  const landingHalo = gradientTexture(64, [[0, '#fff'], [.25, '#fff8'], [1, '#fff0']]);
+  const landings = [
+    {branch: [-1.23, 3.8, 1.26], starts: .05, arrives: 1.05, drift: -.34},
+    {branch: [.7, 4.96, .8], starts: .36, arrives: 1.48, drift: .41},
+    {branch: [-1.78, 2.28, 1.56], starts: .61, arrives: 1.79, drift: -.43},
+    {branch: [.67, 3.18, 1.72], starts: .93, arrives: 2.06, drift: .48},
+    {target: glows[0].position, starts: 1.06, arrives: firstBulbAt, drift: .88, ignites: true},
+  ].map(({branch, target, ...timing}) => {
+    if (branch) {
+      // Find a needle tip near the visible surface of the chosen bough.
+      let best = Infinity;
+      for (let i = 6; i < needles.length; i += 27) {
+        const dx = needles[i] - branch[0], dy = needles[i + 1] - branch[1], dz = needles[i + 2] - branch[2];
+        const distance = dx * dx + dy * dy + dz * dz;
+        if (distance < best) {
+          best = distance;
+          target = new THREE.Vector3(needles[i], needles[i + 1] + .048, needles[i + 2] + .045);
+        }
+      }
+    }
+    const flake = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: snowUniforms.crystal.value, color: 0xe4eeff, transparent: true, depthWrite: false,
+    }));
+    const halo = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: landingHalo, color: silver, transparent: true, depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    }));
+    scene.add(halo, flake);
+    return {target, flake, halo, ...timing};
+  });
   const unlitGlass = new THREE.Color(0x3e382e);
   const ember = new THREE.Color(0xff8a36);
   const bulbColor = new THREE.Color();
   let openingTime = motion.matches ? openingDuration : 0;
   function lightTree() {
+    for (const {target, flake, halo, starts, arrives, drift, ignites} of landings) {
+      const beforeLanding = THREE.MathUtils.clamp((openingTime - starts) / (arrives - starts), 0, 1);
+      const afterLanding = Math.max(0, openingTime - arrives);
+      const float = 1 - beforeLanding;
+      const fadeIn = THREE.MathUtils.smoothstep(beforeLanding, 0, .22);
+      const sparkle = THREE.MathUtils.smoothstep(openingTime, arrives - .07, arrives + .095)
+        * (1 - THREE.MathUtils.smoothstep(afterLanding, .10, .64));
+      flake.visible = openingTime > starts && openingTime < arrives + .12;
+      halo.visible = flake.visible || sparkle > 0;
+      flake.position.set(target.x + float * (drift + .14 * Math.sin(beforeLanding * TAU)),
+        target.y + float * (ignites ? 1.65 : 1.06), target.z + .30 * float);
+      flake.material.rotation = drift + beforeLanding * 1.05;
+      flake.material.opacity = .94 * fadeIn * (1 - THREE.MathUtils.smoothstep(afterLanding, 0, .12));
+      flake.scale.setScalar(ignites ? .22 : .16);
+      halo.position.copy(flake.position);
+      halo.material.color.lerpColors(silver, warm, ignites ? THREE.MathUtils.smoothstep(afterLanding, 0, .21) : 0);
+      halo.material.opacity = (ignites ? .30 : .18) * fadeIn * float + sparkle * (ignites ? .91 : .73);
+      halo.scale.setScalar((ignites ? .48 : .32) + .48 * afterLanding);
+    }
+
+    let nextBulb = 0;
     glows.forEach(({distance, tint}, i) => {
       const arrival = firstBulbAt + travelTime * distance / wireLength;
       const heat = THREE.MathUtils.smoothstep(openingTime, arrival, arrival + warmup);
       filament.setX(i, heat);
+      if (heat > .5) nextBulb = i;
       bulbColor.lerpColors(unlitGlass, ember, heat).lerp(tint, heat * heat);
       bulbs.setColorAt(i, bulbColor);
     });
     bulbs.instanceColor.needsUpdate = true;
     filament.needsUpdate = true;
     for (const {light, index} of reflectedLights) light.intensity = .24 * filament.getX(index);
+    const lead = glows[nextBulb];
+    const following = glows[Math.min(nextBulb + 1, glows.length - 1)];
+    const reflectionTime = openingTime - firstBulbAt - warmup * .5;
+    const travelled = THREE.MathUtils.clamp(reflectionTime / travelTime, 0, 1) * wireLength;
+    const between = following.distance === lead.distance ? 0
+      : THREE.MathUtils.clamp((travelled - lead.distance) / (following.distance - lead.distance), 0, 1);
+    travellingReflection.position.copy(lead.position).lerp(following.position, between);
+    travellingReflection.intensity = .33 * THREE.MathUtils.smoothstep(reflectionTime, -.1, .18)
+      * (1 - THREE.MathUtils.smoothstep(openingTime, strandEnd - .16, strandEnd + .23));
 
-    const starHeat = THREE.MathUtils.smoothstep(openingTime, strandEnd, openingDuration);
+    const starHeat = THREE.MathUtils.smoothstep(openingTime, strandEnd, starSettled);
     starMaterial.color.lerpColors(brass, litGold, starHeat);
     starMaterial.emissiveIntensity = 1.18 * starHeat;
     starEdge.material.opacity = .08 + .64 * starHeat;
     starHalo.material.opacity = starHeat;
     starHalo.scale.setScalar(2.3 + 1.15 * starHeat);
     starLight.intensity = .55 * starHeat;
+    const sheen = THREE.MathUtils.clamp((openingTime - sheenStart) / (openingDuration - sheenStart), 0, 1);
+    const shining = sheen > 0 && sheen < 1;
+    if (shining) {
+      recipient.style.setProperty('--starlight-x', `${136 - 172 * sheen}%`);
+      recipient.style.setProperty('--starlight-opacity', String(.48 * Math.sin(Math.PI * sheen)));
+    }
+    recipient.classList.toggle('starlight', shining);
   }
   lightTree();
 
