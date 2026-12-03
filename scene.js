@@ -264,6 +264,142 @@ function createGreetingInk() {
   };
 }
 
+// The same traveling edge fades the light points out as the original needles appear.
+const winterReveal = `
+  float arrivalAt(float height) {
+    return .31 + max(0.0, height - .48) * .46;
+  }
+  float evergreenAt(vec3 point, float now) {
+    float irregularity = .11 * sin(point.x * 5.7 + point.z * 4.3 + point.y * 1.2);
+    float arrives = arrivalAt(point.y) + .45 + irregularity;
+    return smoothstep(arrives, arrives + .87, now);
+  }
+`;
+
+function addEvergreen(THREE, scene, openingUniform, positionAlong, crownRadius) {
+  // Reuse the previous tree's seed and needle geometry.
+  const random = seededRandom(214032);
+  function fadingMaterial(material) {
+    material.alphaHash = true;
+    material.onBeforeCompile = shader => {
+      shader.uniforms.evergreenTime = openingUniform;
+      shader.vertexShader = 'varying vec3 vEvergreenPoint;\n' + shader.vertexShader.replace(
+        '#include <project_vertex>', `
+        #include <project_vertex>
+        vEvergreenPoint = (modelMatrix * vec4(transformed, 1.0)).xyz;
+        `);
+      shader.fragmentShader = winterReveal + '\nuniform float evergreenTime; varying vec3 vEvergreenPoint;\n'
+        + shader.fragmentShader.replace('#include <alphahash_fragment>', `
+          diffuseColor.a *= evergreenAt(vEvergreenPoint, evergreenTime);
+          #include <alphahash_fragment>
+        `);
+    };
+    return material;
+  }
+
+  // Needle sprays grow from real branches, with pale tips on their upper faces.
+  const needles = [];
+  const needleColors = [];
+  const pineColors = [0x19372f, 0x2d5949, 0x1d443b, 0x385e51, 0x4d7262, 0x2b4c45].map(hex => new THREE.Color(hex));
+  const frostColors = [0x759589, 0x98ac9f, 0xabbdbd].map(hex => new THREE.Color(hex));
+  const rootTone = new THREE.Color(0x203830);
+  const bladeBase = new THREE.Vector3();
+  const bladeTip = new THREE.Vector3();
+  const bladeSide = new THREE.Vector3();
+  const bladeDirection = new THREE.Vector3();
+  const up = new THREE.Vector3(0, 1, 0);
+  const shootGreen = new THREE.Color(0x598474);
+  const snowBlue = new THREE.Color(0x88a1aa);
+  const snowWhite = new THREE.Color(0xd6dfd7);
+  function branchTip(base, twig, direction, scale, snowy) {
+    const bud = base.clone().add(twig);
+    // Small paired fans break up the silhouette at the ends of the boughs.
+    for (const side of [-1, 1]) {
+      for (let n = 0; n < 4; n++) {
+        const angle = direction + side * (.22 + n * .22);
+        const end = positionAlong(angle, scale * (.23 - n * .027), scale * (.12 - n * .023)).add(bud);
+        needle(bud, end, scale * .011, snowy && n < 2 ? snowWhite : shootGreen);
+      }
+    }
+    if (snowy) {
+      // A narrow ridge of snow follows the twig, tapering away at either end.
+      const root = base.clone().addScaledVector(twig, .18);
+      const middle = base.clone().addScaledVector(twig, .64);
+      const offset = positionAlong(direction + Math.PI / 2, scale * .068, 0);
+      const left = middle.clone().add(offset);
+      const right = middle.clone().sub(offset);
+      const ridge = middle.clone();
+      ridge.y += scale * .058;
+      root.y += scale * .018;
+      for (const edge of [left, right]) {
+        needles.push(...root, ...edge, ...ridge, ...ridge, ...edge, ...bud);
+        for (const color of [snowBlue, snowBlue, snowWhite, snowWhite, snowBlue, snowWhite]) {
+          needleColors.push(color.r, color.g, color.b);
+        }
+      }
+    }
+  }
+
+  function needle(base, end, width, color) {
+    bladeDirection.subVectors(end, base);
+    bladeSide.crossVectors(bladeDirection, up).normalize().multiplyScalar(width);
+    bladeBase.copy(base).add(bladeSide);
+    bladeTip.copy(base).sub(bladeSide);
+    needles.push(...bladeBase, ...bladeTip, ...end);
+    needleColors.push(rootTone.r, rootTone.g, rootTone.b, color.r * .61, color.g * .61, color.b * .61, color.r, color.g, color.b);
+  }
+
+  const bark = new THREE.Mesh(
+    new THREE.CylinderGeometry(.045, .22, 6.95, 11),
+    fadingMaterial(new THREE.MeshStandardMaterial({color: 0x433127, roughness: 1}))
+  );
+  bark.position.y = 3.5;
+  scene.add(bark);
+
+  for (let layer = 0; layer <= 26; layer++) {
+    const centerY = .79 + layer * .235;
+    const spread = crownRadius(centerY);
+    const spokes = Math.round(6 + spread * 3.5);
+    for (let branch = 0; branch < spokes; branch++) {
+      const angle = layer * 2.4 + branch * TAU / spokes + (random() - .5) * .32;
+      const reach = spread * (.77 + random() * .37);
+      const y = centerY + (random() - .5) * .28;
+      const sweep = (random() - .5) * .41;
+      const frosted = random() > .70;
+      const tiny = Math.min(.94, .39 + spread * .35);
+      const lengthSteps = Math.round(8 + reach * 5);
+      for (let step = 0; step <= lengthSteps; step++) {
+        const t = step / lengthSteps;
+        const branchY = y - reach * (.09 * Math.sin(Math.PI * t) + .035 * t);
+        const base = positionAlong(angle + sweep * t, .04 + reach * t, branchY);
+        const direction = angle + (step % 2 ? 1 : -1) * (.63 + random() * .64);
+        const twigLength = tiny * (.2 + random() * .32) * (1 - .57 * t);
+        const twig = positionAlong(direction, twigLength, tiny * (.05 + random() * .19));
+        if (t > .58 && step % 3 === 0) branchTip(base, twig, direction, tiny, frosted);
+        const twigSteps = 7;
+        for (let n = 0; n <= twigSteps; n++) {
+          const f = n / twigSteps;
+          const stem = base.clone().addScaledVector(twig, f);
+          for (let j = 0; j < 5; j++) {
+            const needleAngle = direction + (j - 2) * .87 + (random() - .5) * .63;
+            const bladeLength = tiny * (.09 + random() * .16) * (1 - .33 * f);
+            const bladeRise = tiny * ((j < 2 ? -.10 : .04) + random() * .22);
+            const end = positionAlong(needleAngle, bladeLength, bladeRise).add(stem);
+            const palette = frosted && j > 2 && random() > .37 ? frostColors : pineColors;
+            const color = palette[Math.floor(random() * palette.length)];
+            needle(stem, end, tiny * (.009 + random() * .006), color);
+          }
+        }
+      }
+    }
+  }
+  const foliage = new THREE.BufferGeometry();
+  foliage.setAttribute('position', new THREE.Float32BufferAttribute(needles, 3));
+  foliage.setAttribute('color', new THREE.Float32BufferAttribute(needleColors, 3));
+  foliage.computeVertexNormals();
+  scene.add(new THREE.Mesh(foliage, fadingMaterial(new THREE.MeshLambertMaterial({vertexColors: true, side: THREE.DoubleSide}))));
+}
+
 function createWinterScene(THREE, renderer) {
   const random = seededRandom(214032);
   const scene = new THREE.Scene();
@@ -363,12 +499,17 @@ function createWinterScene(THREE, renderer) {
     uniforms: crownUniforms, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
     vertexShader: `
       uniform float clock, opening, lightHeight, focalPixels;
+      ${winterReveal}
       attribute float grain;
       varying float light, heat, gleam;
       void main() {
         float height = max(0.0, position.y - .55);
-        float arrival = .32 + height * .255 + grain * .43;
-        float gathered = smoothstep(arrival, arrival + .91, opening);
+        float arrival = arrivalAt(position.y) + grain * .32;
+        float age = opening - arrivalAt(position.y);
+        float crest = smoothstep(.06, .34, age) * (1.0 - smoothstep(.56, 1.0, age));
+        float crownEdge = .055 + 2.72 * pow(max(0.0, (7.05 - position.y) / 6.42), .87);
+        float edgeGlow = smoothstep(.48, .98, length(position.xz) / crownEdge);
+        float gathered = smoothstep(arrival, arrival + .64, opening);
         float settle = 1.0 - gathered;
         float phase = grain * 121.0 + position.y * 1.3;
         float spin = settle * (.52 + grain * 1.65);
@@ -377,6 +518,8 @@ function createWinterScene(THREE, renderer) {
         p.xz += settle * (vec2(cos(phase), sin(phase)) * (1.30 + grain * 1.45));
         p.y = mix(position.y, .24 + height * .31 + .40 * grain, settle);
         p.y += .015 * sin(clock * .88 + phase);
+        p.xz += normalize(position.xz + vec2(.0001)) * (.12 * crest * edgeGlow);
+        p.y += .16 * crest * edgeGlow;
         vec4 view = modelViewMatrix * vec4(p, 1.0);
         float depth = clamp((length(cameraPosition) + 2.9 - length(cameraPosition - p)) / 5.8, .20, 1.0);
         gleam = pow(grain, 8.0);
@@ -385,9 +528,13 @@ function createWinterScene(THREE, renderer) {
         float body = (.075 + .19 * grain * grain + .41 * pow(grain, 22.0))
           * mix(.33, 1.0, depth) * mix(.51, 1.0, nearEdge);
         float flock = smoothstep(0.0, .43, opening) * smoothstep(arrival - .52, arrival + .18, opening);
-        light = twinkle * (body * mix(.27, 1.0, gathered) * flock);
+        float revealed = evergreenAt(position, opening);
+        light = twinkle * body * mix(.38, 1.0, gathered) * flock
+          * (1.0 - revealed) * (1.0 + 1.75 * crest * edgeGlow)
+          + .24 * crest * edgeGlow * grain * grain;
         heat = smoothstep(-.15, 1.1, lightHeight - position.y);
-        gl_PointSize = clamp(focalPixels * (.023 + .018 * grain + .064 * pow(grain, 16.0)) / max(.9, -view.z), 1.15, 9.5);
+        float sparkleSize = .023 + .018 * grain + .064 * pow(grain, 16.0) + .030 * crest * edgeGlow * grain;
+        gl_PointSize = clamp(focalPixels * sparkleSize / max(.9, -view.z), 1.15, 9.5);
         gl_Position = projectionMatrix * view;
       }
     `,
@@ -406,6 +553,47 @@ function createWinterScene(THREE, renderer) {
   branches.frustumCulled = false;
   branches.renderOrder = 1;
   scene.add(branches);
+
+  // A loose ring of brighter flecks follows the edge where the branches emerge.
+  const crestGeometry = new THREE.BufferGeometry();
+  const crestSeeds = Array.from({length: 420}, (_, i) => [
+    i / 420, random(), random(),
+  ]).flat();
+  crestGeometry.setAttribute('position', new THREE.Float32BufferAttribute(crestSeeds, 3));
+  const crestDust = new THREE.Points(crestGeometry, new THREE.ShaderMaterial({
+    uniforms: crownUniforms, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    vertexShader: `
+      uniform float opening, focalPixels;
+      varying float light;
+      void main() {
+        float angle = position.x * 6.2831853 + opening * 1.14;
+        float centerY = .48 + (opening - .75) / .46;
+        float y = centerY + .74 * (position.y - .5) + .22 * sin(angle * 2.0 + position.z * 4.0);
+        float radius = .055 + 2.72 * pow(max(0.0, (7.05 - y) / 6.42), .87);
+        radius *= .81 + .42 * position.z;
+        float gust = .09 + .31 * position.y;
+        vec3 point = vec3(cos(angle) * (radius + gust), y, sin(angle) * (radius + gust));
+        vec4 view = modelViewMatrix * vec4(point, 1.0);
+        float sweep = .33 + .67 * pow(.5 + .5 * sin(angle * 3.0 - opening * 1.5), 2.0);
+        light = smoothstep(.53, 1.04, opening) * (1.0 - smoothstep(3.65, 4.31, opening))
+          * sweep * (.26 + .74 * position.z);
+        gl_PointSize = clamp(focalPixels * (.042 + .085 * pow(position.y, 4.0)) / max(.8, -view.z), 1.4, 9.0);
+        gl_Position = projectionMatrix * view;
+      }
+    `,
+    fragmentShader: `
+      varying float light;
+      void main() {
+        float radius = length(gl_PointCoord - .5) * 2.0;
+        float center = exp(-4.2 * radius * radius);
+        gl_FragColor = vec4(.71, .84, 1.0, light * center * (1.0 - smoothstep(.63, 1.0, radius)));
+      }
+    `,
+  }));
+  crestDust.frustumCulled = false;
+  crestDust.renderOrder = 2;
+  scene.add(crestDust);
+  addEvergreen(THREE, scene, crownUniforms.opening, positionAlong, crownRadius);
 
   const glows = [];
   const thread = [];
@@ -969,6 +1157,8 @@ function createWinterScene(THREE, renderer) {
     card.style.setProperty('--greeting-light', String(smoothstep(openingTime, 5.78, 6.55)));
     card.style.setProperty('--note-light', String(smoothstep(openingTime, 7.19, 8.08)));
     crownUniforms.opening.value = openingTime;
+    branches.visible = openingTime < 4.9;
+    crestDust.visible = openingTime > .53 && openingTime < 4.31;
 
     const pathProgress = clamp((openingTime - firstBulbAt) / travelTime, 0, 1);
     ribbonUniforms.front.value = pathProgress * 1.012;
