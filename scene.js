@@ -1262,10 +1262,12 @@ function createWinterScene(THREE, renderer) {
   scene.add(snowfall);
 
   const treeSettled = 4.9;
-  const firstBulbAt = treeSettled + .72;
+  const previewAt = -wind.leadIn + .50;
+  const climbLightsAt = treeSettled + .72;
+  const previewTravel = .31;
   const travelTime = 3.66;
   const warmup = .22;
-  const strandEnd = firstBulbAt + travelTime + warmup;
+  const strandEnd = climbLightsAt + travelTime + warmup;
   const starSettled = strandEnd + .63;
   const englishStart = starSettled + .19;
   const nameStart = englishStart + 1.49;
@@ -1278,8 +1280,8 @@ function createWinterScene(THREE, renderer) {
   let openingTime = motion.matches ? openingDuration : -wind.leadIn;
   function lightTree() {
     const moonlight = .68 * smoothstep(openingTime, .65, treeSettled);
-    const lamplight = .32 * smoothstep(openingTime, firstBulbAt, starSettled + .19);
-    const room = moonlight + lamplight;
+    const strandLight = .32 * smoothstep(openingTime, climbLightsAt, starSettled + .19);
+    const room = moonlight + strandLight;
     renderer.toneMappingExposure = lerp(.018, 1.04, room);
     groundLight.value = room;
     snowUniforms.brightness.value = lerp(.014, .96, room);
@@ -1291,16 +1293,22 @@ function createWinterScene(THREE, renderer) {
     branches.visible = openingTime < treeSettled;
     crestDust.visible = openingTime > .53 && openingTime < 4.31;
 
-    const pathProgress = clamp((openingTime - firstBulbAt) / travelTime, 0, 1);
+    // The first section lights during the aerial whirl. The rest waits for the tree to emerge.
+    const preview = smoothstep(openingTime, previewAt, previewAt + .68);
+    const climbElapsed = Math.max(0, openingTime - climbLightsAt);
+    const climb = clamp(climbElapsed / travelTime, 0, 1);
+    const wireTime = previewTravel * preview + (travelTime - previewTravel) * climb
+      + Math.max(0, climbElapsed - travelTime);
+    const pathProgress = clamp(wireTime / travelTime, 0, 1);
     ribbonUniforms.front.value = pathProgress * 1.012;
-    ribbonUniforms.tail.value = smoothstep(openingTime, firstBulbAt, firstBulbAt + .16)
+    ribbonUniforms.tail.value = smoothstep(openingTime, previewAt, previewAt + .17)
       * (1 - .68 * smoothstep(openingTime, strandEnd + .19, starSettled + .67));
     wireMaterial.opacity = .075 * room;
 
     let nextBulb = 0;
     glows.forEach(({distance, tint, position}, i) => {
-      const arrival = firstBulbAt + travelTime * distance / wireLength;
-      const heat = smoothstep(openingTime, arrival, arrival + warmup);
+      const arrival = travelTime * distance / wireLength;
+      const heat = smoothstep(wireTime, arrival, arrival + warmup);
       filament.setX(i, heat);
       if (distance <= pathProgress * wireLength) nextBulb = i;
       bulbColor.lerpColors(unlitGlass, ember, heat).lerp(tint, heat * heat);
@@ -1318,7 +1326,8 @@ function createWinterScene(THREE, renderer) {
     const between = following.distance === lead.distance ? 0
       : clamp((pathProgress * wireLength - lead.distance) / (following.distance - lead.distance), 0, 1);
     travellingReflection.position.copy(lead.position).lerp(following.position, between);
-    const head = smoothstep(openingTime, firstBulbAt, firstBulbAt + .20)
+    const head = smoothstep(openingTime, previewAt, previewAt + .22)
+      * lerp(.45, 1, smoothstep(openingTime, climbLightsAt, climbLightsAt + .31))
       * (1 - smoothstep(openingTime, strandEnd - .06, strandEnd + .28));
     travellingReflection.intensity = .55 * head;
     crownUniforms.lightHeight.value = travellingReflection.position.y;
@@ -1333,7 +1342,9 @@ function createWinterScene(THREE, renderer) {
       capGold.opacity = revealed;
       cord.material.opacity = .59 * revealed;
 
-      const wireArrival = firstBulbAt + travelTime * distance / wireLength;
+      const bulbTravel = travelTime * distance / wireLength;
+      const wireArrival = climbLightsAt + travelTime * Math.max(0, bulbTravel - previewTravel)
+        / (travelTime - previewTravel);
       const arrival = Math.max(wireArrival, twigArrival + .58);
       const lit = smoothstep(openingTime, arrival, arrival + .58);
       material.envMapIntensity = .30 + .31 * room;
@@ -1549,7 +1560,7 @@ function createWinterScene(THREE, renderer) {
       if (!document.hidden && openingTime < openingDuration) {
         openingTime = Math.min(openingTime + elapsed, openingDuration);
         wind.update(openingTime);
-        if (openingTime >= 0) lightTree();
+        if (openingTime >= previewAt) lightTree();
       }
       time += delta;
       snowUniforms.time.value = time;
