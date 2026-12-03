@@ -1393,9 +1393,10 @@ function createWinterScene(THREE, renderer) {
   const nightLight = {value: 0};
   const skyUniforms = addWinterBackdrop(THREE, scene, nightLight);
   const auroraTrail = addAuroraTrail(THREE, scene, skyUniforms);
+  const groundLight = {value: 0};
   const giftShadows = [];
   const ground = new THREE.Mesh(new THREE.CircleGeometry(228, 96), new THREE.ShaderMaterial({
-    uniforms: {giftShadows: {value: giftShadows}, nightLight},
+    uniforms: {giftShadows: {value: giftShadows}, nightLight, groundLight},
     vertexShader: `
       varying vec2 terrain;
       void main() {
@@ -1405,7 +1406,7 @@ function createWinterScene(THREE, renderer) {
     `,
     fragmentShader: `
       uniform vec3 giftShadows[7];
-      uniform float nightLight;
+      uniform float nightLight, groundLight;
       varying vec2 terrain;
       ${winterSkyColor}
       float hash(vec2 p) {
@@ -1431,8 +1432,12 @@ function createWinterScene(THREE, renderer) {
         float drifts = snowVariation(terrain * vec2(.21, .37)) * .7
           + snowVariation(terrain * .66) * .3 - .5;
         vec3 coolSnow = vec3(.048, .056, .096) + drifts * .034;
-        vec3 color = mix(coolSnow, vec3(.37, .246, .222), warmth) * (1.0 - shadow) + grain;
-        vec3 snow = mix(vec3(.0018, .0024, .0065), color, nightLight);
+        vec3 darkSnow = (vec3(.0050, .0085, .017) + drifts * vec3(.007, .011, .016)) * (1.0 - .4 * shadow);
+        float bouncedLight = smoothstep(.05 + .13 * (1.0 - warmth), .94, groundLight);
+        float lamplight = smoothstep(0.0, .90, groundLight) * warmth;
+        vec3 snow = mix(darkSnow, coolSnow * (1.0 - shadow), bouncedLight)
+          + (vec3(.37, .246, .222) - coolSnow) * lamplight * (1.0 - shadow)
+          + grain * mix(.30, 1.0, bouncedLight);
         vec3 haze = winterSky(normalize(ray).y, nightLight);
         gl_FragColor = vec4(mix(snow, haze, smoothstep(23.0, 139.0, viewDistance)), 1.0);
         #include <colorspace_fragment>
@@ -1597,6 +1602,7 @@ function createWinterScene(THREE, renderer) {
 
     const wireTime = Math.max(0, openingTime - climbLightsAt);
     const pathProgress = clamp(wireTime / travelTime, 0, 1);
+    groundLight.value = pathProgress;
     ribbonUniforms.front.value = pathProgress * 1.012;
     ribbonUniforms.tail.value = smoothstep(openingTime, climbLightsAt, climbLightsAt + .17)
       * (1 - .68 * smoothstep(openingTime, strandEnd + .19, starSettled + .67));
