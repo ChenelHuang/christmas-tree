@@ -138,7 +138,6 @@ function createWinterScene(THREE, renderer) {
 
   renderer.setClearColor(0x000000, 0);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.08;
 
   const hemisphere = new THREE.HemisphereLight(0xc4d9f1, 0x513236, 2.0);
   const moon = new THREE.DirectionalLight(0xc4ceff, 2.1);
@@ -173,6 +172,38 @@ function createWinterScene(THREE, renderer) {
   const bladeSide = new THREE.Vector3();
   const bladeDirection = new THREE.Vector3();
   const up = new THREE.Vector3(0, 1, 0);
+  const shootGreen = new THREE.Color(0x598474);
+  const snowBlue = new THREE.Color(0x88a1aa);
+  const snowWhite = new THREE.Color(0xd6dfd7);
+  function branchTip(base, twig, direction, scale, snowy) {
+    const bud = base.clone().add(twig);
+    // Small paired fans break up the silhouette at the ends of the boughs.
+    for (const side of [-1, 1]) {
+      for (let n = 0; n < 4; n++) {
+        const angle = direction + side * (.22 + n * .22);
+        const end = positionAlong(angle, scale * (.23 - n * .027), scale * (.12 - n * .023)).add(bud);
+        needle(bud, end, scale * .011, snowy && n < 2 ? snowWhite : shootGreen);
+      }
+    }
+    if (snowy) {
+      // A narrow ridge of snow follows the twig, tapering away at either end.
+      const root = base.clone().addScaledVector(twig, .18);
+      const middle = base.clone().addScaledVector(twig, .64);
+      const offset = positionAlong(direction + Math.PI / 2, scale * .068, 0);
+      const left = middle.clone().add(offset);
+      const right = middle.clone().sub(offset);
+      const ridge = middle.clone();
+      ridge.y += scale * .058;
+      root.y += scale * .018;
+      for (const edge of [left, right]) {
+        needles.push(...root, ...edge, ...ridge, ...ridge, ...edge, ...bud);
+        for (const color of [snowBlue, snowBlue, snowWhite, snowWhite, snowBlue, snowWhite]) {
+          needleColors.push(color.r, color.g, color.b);
+        }
+      }
+    }
+  }
+
   function needle(base, end, width, color) {
     bladeDirection.subVectors(end, base);
     bladeSide.crossVectors(bladeDirection, up).normalize().multiplyScalar(width);
@@ -212,6 +243,7 @@ function createWinterScene(THREE, renderer) {
         const direction = angle + (step % 2 ? 1 : -1) * (.63 + random() * .64);
         const twigLength = tiny * (.2 + random() * .32) * (1 - .57 * t);
         const twig = positionAlong(direction, twigLength, tiny * (.05 + random() * .19));
+        if (t > .58 && step % 3 === 0) branchTip(base, twig, direction, tiny, frosted);
         const twigSteps = 7;
         for (let n = 0; n <= twigSteps; n++) {
           const f = n / twigSteps;
@@ -368,18 +400,18 @@ function createWinterScene(THREE, renderer) {
   lightGeometry.setAttribute('tint', new THREE.Float32BufferAttribute(glows.flatMap(({tint}) => [tint.r, tint.g, tint.b]), 3));
   lightGeometry.setAttribute('diameter', new THREE.Float32BufferAttribute(glows.map(glow => glow.size), 1));
   lightGeometry.setAttribute('phase', new THREE.Float32BufferAttribute(glows.map(glow => glow.phase), 1));
-  const glowUniforms = {time: {value: 0}, focalPixels: {value: 1}};
+  const glowUniforms = {time: {value: 0}, focalPixels: {value: 1}, brightness: {value: 1}};
   const glowMaterial = new THREE.ShaderMaterial({
     uniforms: glowUniforms, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
     vertexShader: `
-      uniform float time, focalPixels;
+      uniform float time, focalPixels, brightness;
       attribute vec3 tint;
       attribute float diameter, phase;
       varying vec3 vTint;
       varying float strength, flare;
       void main() {
         vec4 eye = modelViewMatrix * vec4(position, 1.0);
-        strength = .80 + .20 * sin(time * .75 + phase);
+        strength = brightness * (.80 + .20 * sin(time * .75 + phase));
         flare = smoothstep(.265, .29, diameter);
         gl_PointSize = clamp(focalPixels * diameter / -eye.z, 2.0, 54.0);
         gl_Position = projectionMatrix * eye;
@@ -557,6 +589,22 @@ function createWinterScene(THREE, renderer) {
   snowfall.renderOrder = 5;
   scene.add(snowfall);
 
+  const openingDuration = 4.8;
+  let openingTime = motion.matches ? openingDuration : 0;
+  const litBulbColor = bulbs.material.color.clone();
+  function lightTree() {
+    const progress = openingTime / openingDuration;
+    const daylight = THREE.MathUtils.smoothstep(progress, 0, .84);
+    const strand = THREE.MathUtils.smoothstep(progress, .12, .90);
+    const topper = THREE.MathUtils.smoothstep(progress, .46, 1);
+    renderer.toneMappingExposure = .07 + 1.01 * daylight;
+    lamplight.intensity = .12 + 2.18 * daylight;
+    bulbs.material.color.copy(litBulbColor).multiplyScalar(.004 + .996 * strand);
+    glowUniforms.brightness.value = strand;
+    starHalo.material.opacity = .87 * topper;
+  }
+  lightTree();
+
   function updatePause() {
     snowButton.setAttribute('aria-pressed', String(paused));
     snowButton.setAttribute('aria-label', paused ? 'Resume animation' : 'Pause animation');
@@ -570,6 +618,10 @@ function createWinterScene(THREE, renderer) {
   });
   motion.addEventListener('change', event => {
     paused = event.matches;
+    if (event.matches) {
+      openingTime = openingDuration;
+      lightTree();
+    }
     updatePause();
     needsRender = true;
   });
@@ -680,13 +732,19 @@ function createWinterScene(THREE, renderer) {
   new ResizeObserver(resize).observe(canvas);
   resize();
 
-  let last = performance.now();
+  let last;
+  document.addEventListener('visibilitychange', () => { last = undefined; });
   let time = 0;
   function animate(now) {
     requestAnimationFrame(animate);
-    const delta = Math.min((now - last) / 1000, .05);
+    const elapsed = last === undefined ? 0 : Math.max(0, (now - last) / 1000);
+    const delta = Math.min(elapsed, .05);
     last = now;
     if (!paused) {
+      if (!document.hidden && openingTime < openingDuration) {
+        openingTime = Math.min(openingTime + elapsed, openingDuration);
+        lightTree();
+      }
       time += delta;
       snowUniforms.time.value = time;
       glowUniforms.time.value = time;
