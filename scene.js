@@ -403,9 +403,73 @@ function addEvergreen(THREE, scene, openingUniform, positionAlong, crownRadius) 
   const foliage = new THREE.BufferGeometry();
   foliage.setAttribute('position', new THREE.Float32BufferAttribute(needles, 3));
   foliage.setAttribute('color', new THREE.Float32BufferAttribute(needleColors, 3));
-  foliage.computeVertexNormals();
   scene.add(new THREE.Mesh(foliage, fadingMaterial(new THREE.MeshLambertMaterial({vertexColors: true, side: THREE.DoubleSide}))));
-  return hooks;
+  return {hooks, foliage};
+}
+
+function clearNeedlesAroundLights(THREE, foliage, lights) {
+  const levels = new Map();
+  const levelsPerUnit = 4;
+  for (const {position, scale} of lights) {
+    const clearance = Math.min(.014, .006 + scale.x * .04);
+    const radius = scale.x + clearance;
+    const height = scale.y + clearance;
+    const lower = Math.floor((position.y - height) * levelsPerUnit);
+    const upper = Math.floor((position.y + height) * levelsPerUnit);
+    for (let level = lower; level <= upper; level++) {
+      if (!levels.has(level)) levels.set(level, []);
+      levels.get(level).push({position, radius, height});
+    }
+  }
+
+  const positions = foliage.getAttribute('position').array;
+  const colors = foliage.getAttribute('color').array;
+  const triangle = new THREE.Triangle();
+  const origin = new THREE.Vector3();
+  const nearest = new THREE.Vector3();
+  let write = 0;
+  for (let i = 0; i < positions.length; i += 9) {
+    const minY = Math.min(positions[i + 1], positions[i + 4], positions[i + 7]);
+    const maxY = Math.max(positions[i + 1], positions[i + 4], positions[i + 7]);
+    const lower = Math.floor(minY * levelsPerUnit);
+    const upper = Math.floor(maxY * levelsPerUnit);
+    const minX = Math.min(positions[i], positions[i + 3], positions[i + 6]);
+    const maxX = Math.max(positions[i], positions[i + 3], positions[i + 6]);
+    const minZ = Math.min(positions[i + 2], positions[i + 5], positions[i + 8]);
+    const maxZ = Math.max(positions[i + 2], positions[i + 5], positions[i + 8]);
+
+    let overlaps = false;
+    check: for (let level = lower; level <= upper; level++) {
+      const nearby = levels.get(level);
+      if (!nearby) continue;
+      for (const {position, radius, height} of nearby) {
+        if (minX > position.x + radius || maxX < position.x - radius
+          || minY > position.y + height || maxY < position.y - height
+          || minZ > position.z + radius || maxZ < position.z - radius) continue;
+
+        // Normalize the glass to a unit sphere to check the entire blade, including its edges.
+        triangle.a.set((positions[i] - position.x) / radius, (positions[i + 1] - position.y) / height,
+          (positions[i + 2] - position.z) / radius);
+        triangle.b.set((positions[i + 3] - position.x) / radius, (positions[i + 4] - position.y) / height,
+          (positions[i + 5] - position.z) / radius);
+        triangle.c.set((positions[i + 6] - position.x) / radius, (positions[i + 7] - position.y) / height,
+          (positions[i + 8] - position.z) / radius);
+        if (triangle.closestPointToPoint(origin, nearest).lengthSq() < 1) {
+          overlaps = true;
+          break check;
+        }
+      }
+    }
+    if (overlaps) continue;
+    if (write !== i) {
+      positions.copyWithin(write, i, i + 9);
+      colors.copyWithin(write, i, i + 9);
+    }
+    write += 9;
+  }
+  foliage.setAttribute('position', new THREE.BufferAttribute(positions.subarray(0, write), 3));
+  foliage.setAttribute('color', new THREE.BufferAttribute(colors.subarray(0, write), 3));
+  foliage.computeVertexNormals();
 }
 
 function createParticleFlight(THREE, focalPixels, crownRadius) {
@@ -1010,7 +1074,7 @@ function createWinterScene(THREE, renderer) {
   crestDust.frustumCulled = false;
   crestDust.renderOrder = 2;
   scene.add(crestDust);
-  const branchHooks = addEvergreen(THREE, scene, crownUniforms.opening, positionAlong, crownRadius);
+  const {hooks: branchHooks, foliage} = addEvergreen(THREE, scene, crownUniforms.opening, positionAlong, crownRadius);
 
   const glows = [];
   const thread = [];
@@ -1213,6 +1277,8 @@ function createWinterScene(THREE, renderer) {
       ornament.add(band);
     }
   }
+
+  clearNeedlesAroundLights(THREE, foliage, ornaments.map(({ornament}) => ornament.children[0]));
 
   // The halo is drawn on the front of the globe and is still occluded by closer branches.
   const globeHalos = new THREE.BufferGeometry();
