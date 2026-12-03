@@ -1579,33 +1579,94 @@ function createWinterScene(THREE, renderer) {
     gift.position.set(x, -.065, z);
     gift.rotation.y = rotation;
     const wrapping = new THREE.MeshStandardMaterial({color, roughness: .83});
+    wrapping.onBeforeCompile = shader => {
+      shader.vertexShader = 'varying vec3 paperPoint;\n' + shader.vertexShader.replace(
+        '#include <begin_vertex>', '#include <begin_vertex>\npaperPoint = position;');
+      shader.fragmentShader = 'varying vec3 paperPoint;\n' + shader.fragmentShader.replace('#include <color_fragment>', `
+        #include <color_fragment>
+        vec3 fibers = paperPoint * vec3(43.0, 92.0, 47.0);
+        float footprint = max(length(dFdx(fibers)), length(dFdy(fibers)));
+        float detail = 1.0 - smoothstep(.68, 1.95, footprint);
+        float grain = fract(sin(dot(floor(fibers), vec3(12.9898, 44.41, 83.3))) * 43758.5453) - .5;
+        diffuseColor.rgb *= 1.0 + .14 * grain * detail;
+      `);
+    };
     const ribbon = new THREE.MeshStandardMaterial({
-      color: ribbonColor, roughness: .4, metalness: .39, envMap: reflectionTexture, emissive: 0xaed1ff, emissiveIntensity: 0,
+      color: ribbonColor, roughness: .43, metalness: .29, envMap: reflectionTexture,
+      emissive: 0xaed1ff, emissiveIntensity: 0, side: THREE.DoubleSide,
     });
-    function box(w, h, d, y, material) {
-      const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material);
+    function box(w, h, d, y, bevel, material) {
+      const x = w / 2 - bevel;
+      const z = d / 2 - bevel;
+      const thickness = h - 2 * bevel;
+      const outline = new THREE.Shape();
+      outline.moveTo(-x, -z);
+      outline.lineTo(x, -z);
+      outline.lineTo(x, z);
+      outline.lineTo(-x, z);
+      outline.closePath();
+      const geometry = new THREE.ExtrudeGeometry(outline, {
+        depth: thickness, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 3,
+      });
+      geometry.rotateX(-Math.PI / 2);
+      geometry.translate(0, -thickness / 2, 0);
+      const mesh = new THREE.Mesh(geometry, material);
       mesh.position.y = y;
       gift.add(mesh);
     }
-    box(width, height, depth, height / 2, wrapping);
-    box(width * 1.031, height * .133, depth * 1.031, height * .94, wrapping);
-    box(width * .14, height * 1.021, depth * 1.044, height * .505, ribbon);
-    box(width * 1.044, height * 1.017, depth * .16, height * .505, ribbon);
+    const lidHeight = height * .133;
+    const lidBevel = Math.min(.014, lidHeight * .21);
+    box(width, height, depth, height / 2, Math.min(.023, height * .055), wrapping);
+    box(width * 1.031, lidHeight, depth * 1.031, height * .94, lidBevel, wrapping);
+    box(width * .14, height * 1.021, depth * 1.044, height * .505, .006, ribbon);
+    box(width * 1.044, height * 1.017, depth * .16, height * .505, .006, ribbon);
+
+    const knotY = height * 1.037;
     for (const side of [-1, 1]) {
       const bow = new THREE.CubicBezierCurve3(
-        new THREE.Vector3(0, height * 1.018, 0),
-        new THREE.Vector3(side * width * .47, height + width * .30, .02),
-        new THREE.Vector3(side * width * .36, height + width * .015, .05),
-        new THREE.Vector3(0, height * 1.018, .018)
+        new THREE.Vector3(side * width * .02, knotY, -.014),
+        new THREE.Vector3(side * width * .52, height + width * .30, -.04),
+        new THREE.Vector3(side * width * .40, height + width * .018, .065),
+        new THREE.Vector3(side * width * .025, knotY - .007, .026)
       );
-      gift.add(new THREE.Mesh(new THREE.TubeGeometry(bow, 18, width * .021, 6), ribbon));
+      const positions = [], indices = [];
+      const segmentCount = 22;
+      const center = new THREE.Vector3();
+      const tangent = new THREE.Vector3();
+      const across = new THREE.Vector3();
+      for (let step = 0; step <= segmentCount; step++) {
+        const t = step / segmentCount;
+        bow.getPoint(t, center);
+        bow.getTangent(t, tangent);
+        across.set(0, 0, 1).addScaledVector(tangent, -tangent.z).normalize();
+        const twist = side * (.48 * Math.cos(Math.PI * t) + .24 * Math.sin(TAU * t));
+        const halfWidth = width * (.014 + .031 * Math.sin(Math.PI * t));
+        across.applyAxisAngle(tangent, twist).multiplyScalar(halfWidth);
+        positions.push(center.x - across.x, center.y - across.y, center.z - across.z,
+          center.x + across.x, center.y + across.y, center.z + across.z);
+        if (step > 0) {
+          const i = step * 2;
+          indices.push(i - 2, i - 1, i, i - 1, i + 1, i);
+        }
+      }
+      const loop = new THREE.BufferGeometry();
+      loop.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      loop.setIndex(indices);
+      loop.computeVertexNormals();
+      gift.add(new THREE.Mesh(loop, ribbon));
     }
+    const knot = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), ribbon);
+    knot.scale.set(width * .051, width * .026, width * .037);
+    knot.position.set(0, knotY, .005);
+    knot.rotation.z = rotation * .74;
+    gift.add(knot);
+
     const corners = [];
-    const lidY = height * 1.007;
+    const lidY = height * .94 + lidHeight / 2 + .002;
     for (const side of [-1, 1]) {
       for (const end of [-1, 1]) {
-        const cornerX = side * width * .516;
-        const cornerZ = end * depth * .516;
+        const cornerX = side * (width * .5155 - lidBevel);
+        const cornerZ = end * (depth * .5155 - lidBevel);
         corners.push(cornerX, lidY, cornerZ, cornerX * .73, lidY, cornerZ,
           cornerX, lidY, cornerZ, cornerX, lidY, cornerZ * .70);
       }
