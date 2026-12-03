@@ -162,142 +162,219 @@ function createWinterScene(THREE, renderer) {
     return new THREE.CanvasTexture(tile);
   }
 
-  // Needle sprays grow from real branches, with pale tips on their upper faces.
-  const needles = [];
-  const needleColors = [];
-  const pineColors = [0x19372f, 0x2d5949, 0x1d443b, 0x385e51, 0x4d7262, 0x2b4c45].map(hex => new THREE.Color(hex));
-  const frostColors = [0x759589, 0x98ac9f, 0xabbdbd].map(hex => new THREE.Color(hex));
-  const rootTone = new THREE.Color(0x203830);
-  const bladeBase = new THREE.Vector3();
-  const bladeTip = new THREE.Vector3();
-  const bladeSide = new THREE.Vector3();
-  const bladeDirection = new THREE.Vector3();
+  // The original framing uses 3.2 scene units per metre.
+  const unitsPerMetre = 3.2;
+  const firHeight = 2.2 * unitsPerMetre;
   const up = new THREE.Vector3(0, 1, 0);
-  const shootGreen = new THREE.Color(0x598474);
-  const snowBlue = new THREE.Color(0x88a1aa);
-  const snowWhite = new THREE.Color(0xd6dfd7);
-  function branchTip(base, twig, direction, scale, snowy) {
-    const bud = base.clone().add(twig);
-    // Small paired fans break up the silhouette at the ends of the boughs.
-    for (const side of [-1, 1]) {
-      for (let n = 0; n < 4; n++) {
-        const angle = direction + side * (.22 + n * .22);
-        const end = positionAlong(angle, scale * (.23 - n * .027), scale * (.12 - n * .023)).add(bud);
-        needle(bud, end, scale * .011, snowy && n < 2 ? snowWhite : shootGreen);
-      }
+  function crownRadius(y) {
+    const fraction = THREE.MathUtils.clamp((firHeight - y) / (firHeight - .96), 0, 1);
+    return .035 + 2.43 * Math.pow(fraction, .82);
+  }
+
+  function paintedTexture(width, height, draw) {
+    const tile = document.createElement('canvas');
+    tile.width = width;
+    tile.height = height;
+    draw(tile.getContext('2d'), width, height);
+    const texture = new THREE.CanvasTexture(tile);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+    texture.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+    return texture;
+  }
+  const grainRandom = seededRandom(7182);
+  const barkMap = paintedTexture(128, 256, (ctx, w, h) => {
+    ctx.fillStyle = '#694e3c';
+    ctx.fillRect(0, 0, w, h);
+    for (let i = 0; i < 940; i++) {
+      const x = grainRandom() * w, y = grainRandom() * h;
+      const length = 2 + grainRandom() * 34;
+      ctx.strokeStyle = i % 3 ? '#402f2773' : '#a58a694f';
+      ctx.lineWidth = .6 + grainRandom() * 1.7;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.bezierCurveTo(x - 1, y + length * .45, x + 1.8, y + length * .7, x + .8, y + length);
+      ctx.stroke();
     }
-    if (snowy) {
-      // A narrow ridge of snow follows the twig, tapering away at either end.
-      const root = base.clone().addScaledVector(twig, .18);
-      const middle = base.clone().addScaledVector(twig, .64);
-      const offset = positionAlong(direction + Math.PI / 2, scale * .068, 0);
-      const left = middle.clone().add(offset);
-      const right = middle.clone().sub(offset);
-      const ridge = middle.clone();
-      ridge.y += scale * .058;
-      root.y += scale * .018;
-      for (const edge of [left, right]) {
-        needles.push(...root, ...edge, ...ridge, ...ridge, ...edge, ...bud);
-        for (const color of [snowBlue, snowBlue, snowWhite, snowWhite, snowBlue, snowWhite]) {
-          needleColors.push(color.r, color.g, color.b);
+  });
+  barkMap.repeat.set(2, 5);
+  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(.025, .145, firHeight - .12, 19),
+    new THREE.MeshStandardMaterial({map: barkMap, bumpMap: barkMap, bumpScale: .024, roughness: .95}));
+  trunk.position.y = (firHeight + .12) / 2;
+  scene.add(trunk);
+
+  const timberMap = paintedTexture(192, 64, (ctx, w, h) => {
+    ctx.fillStyle = '#ac8054';
+    ctx.fillRect(0, 0, w, h);
+    for (let i = 0; i < 165; i++) {
+      const y = grainRandom() * h, x = grainRandom() * w;
+      ctx.strokeStyle = i % 3 ? '#68422742' : '#ead2a03f';
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.bezierCurveTo(x + 17, y - 2, x + 40, y + 2.1, x + 74, y);
+      ctx.stroke();
+    }
+  });
+  const standWood = new THREE.MeshStandardMaterial({map: timberMap, roughness: .82});
+  for (const [turn, level] of [[.28, .115], [.28 + Math.PI / 2, .23]]) {
+    const foot = new THREE.Mesh(new THREE.BoxGeometry(1.12, .145, .22), standWood);
+    foot.position.y = level;
+    foot.rotation.y = turn;
+    scene.add(foot);
+  }
+  const collar = new THREE.Mesh(new THREE.CylinderGeometry(.205, .235, .30, 12), standWood);
+  collar.position.y = .32;
+  scene.add(collar);
+
+  const blades = [], bladeColors = [], axes = [], tierTips = [];
+  const rootGreen = new THREE.Color(0x193726), deepGreen = new THREE.Color(0x264933);
+  const matureGreen = new THREE.Color(0x426b45), freshGreen = new THREE.Color(0x7c9b5e);
+  const tint = new THREE.Color(), end = new THREE.Vector3(), stem = new THREE.Vector3();
+  function needlesOnTwig(base, twig, bearing, vigour, growth) {
+    const leaves = Math.ceil(3 + twig.length() * 7);
+    const acrossX = -Math.sin(bearing), acrossZ = Math.cos(bearing);
+    const midGreen = deepGreen.clone().lerp(matureGreen, .28 + growth * .33);
+    let lastLeft, lastRidge, lastRight;
+    for (let n = 0; n <= leaves; n++) {
+      const f = n / leaves;
+      stem.copy(base).addScaledVector(twig, f);
+      stem.y += .036 * Math.sin(Math.PI * f);
+      // The interior needles overlap into a dark spine, even below pixel resolution.
+      const half = (.012 + .060 * Math.sin(Math.PI * f)) * vigour * (n % 2 ? .82 : 1);
+      const left = [stem.x + half * acrossX, stem.y, stem.z + half * acrossZ];
+      const right = [stem.x - half * acrossX, stem.y, stem.z - half * acrossZ];
+      const ridge = [stem.x, stem.y + half * .43, stem.z];
+      if (n && (n % 2 === 0 || n === leaves)) {
+        blades.push(...lastLeft, ...lastRidge, ...left, ...left, ...lastRidge, ...ridge,
+          ...lastRidge, ...lastRight, ...ridge, ...ridge, ...lastRight, ...right);
+        for (let v = 0; v < 12; v++) {
+          const c = v % 3 === 1 ? deepGreen : midGreen;
+          bladeColors.push(c.r, c.g, c.b);
         }
       }
+      if (n % 2 === 0) {
+        lastLeft = left; lastRidge = ridge; lastRight = right;
+      }
+      for (let j = 0; j < 4; j++) {
+        const side = j % 2 ? -1 : 1;
+        const heading = bearing + side * (.44 + .31 * (j % 3) + random() * .46);
+        const length = (.074 + random() * .064) * vigour * (1 - .16 * f);
+        const dx = Math.cos(heading), dz = Math.sin(heading);
+        const width = (.011 + .005 * random()) * vigour;
+        end.set(stem.x + dx * length, stem.y + length * (.11 + .22 * (j % 3) + .28 * f), stem.z + dz * length);
+        blades.push(stem.x - dz * width, stem.y, stem.z + dx * width,
+          stem.x + dz * width, stem.y, stem.z - dx * width, end.x, end.y, end.z);
+        tint.copy(deepGreen).lerp(matureGreen, .23 + .64 * random())
+          .lerp(freshGreen, (.15 + .55 * growth) * (.24 + .76 * f) * (.42 + .58 * random()));
+        bladeColors.push(rootGreen.r, rootGreen.g, rootGreen.b, tint.r * .68, tint.g * .68, tint.b * .68, tint.r, tint.g, tint.b);
+      }
     }
   }
 
-  function needle(base, end, width, color) {
-    bladeDirection.subVectors(end, base);
-    bladeSide.crossVectors(bladeDirection, up).normalize().multiplyScalar(width);
-    bladeBase.copy(base).add(bladeSide);
-    bladeTip.copy(base).sub(bladeSide);
-    needles.push(...bladeBase, ...bladeTip, ...end);
-    needleColors.push(rootTone.r, rootTone.g, rootTone.b, color.r * .61, color.g * .61, color.b * .61, color.r, color.g, color.b);
-  }
-
-  function crownRadius(height) {
-    return 2.72 * Math.pow(Math.max(0, (7.05 - height) / 6.42), .87) + .055;
-  }
-
-  const bark = new THREE.Mesh(
-    new THREE.CylinderGeometry(.045, .22, 6.95, 11),
-    new THREE.MeshStandardMaterial({color: 0x433127, roughness: 1})
-  );
-  bark.position.y = 3.5;
-  scene.add(bark);
-
-  for (let layer = 0; layer <= 26; layer++) {
-    const centerY = .79 + layer * .235;
-    const spread = crownRadius(centerY);
-    const spokes = Math.round(6 + spread * 3.5);
-    for (let branch = 0; branch < spokes; branch++) {
-      const angle = layer * 2.4 + branch * TAU / spokes + (random() - .5) * .32;
-      const reach = spread * (.77 + random() * .37);
-      const y = centerY + (random() - .5) * .28;
-      const sweep = (random() - .5) * .41;
-      const frosted = random() > .70;
-      const tiny = Math.min(.94, .39 + spread * .35);
-      const lengthSteps = Math.round(8 + reach * 5);
-      for (let step = 0; step <= lengthSteps; step++) {
-        const t = step / lengthSteps;
-        const branchY = y - reach * (.09 * Math.sin(Math.PI * t) + .035 * t);
-        const base = positionAlong(angle + sweep * t, .04 + reach * t, branchY);
-        const direction = angle + (step % 2 ? 1 : -1) * (.63 + random() * .64);
-        const twigLength = tiny * (.2 + random() * .32) * (1 - .57 * t);
-        const twig = positionAlong(direction, twigLength, tiny * (.05 + random() * .19));
-        if (t > .58 && step % 3 === 0) branchTip(base, twig, direction, tiny, frosted);
-        const twigSteps = 7;
-        for (let n = 0; n <= twigSteps; n++) {
-          const f = n / twigSteps;
-          const stem = base.clone().addScaledVector(twig, f);
-          for (let j = 0; j < 5; j++) {
-            const needleAngle = direction + (j - 2) * .87 + (random() - .5) * .63;
-            const bladeLength = tiny * (.09 + random() * .16) * (1 - .33 * f);
-            const bladeRise = tiny * ((j < 2 ? -.10 : .04) + random() * .22);
-            const end = positionAlong(needleAngle, bladeLength, bladeRise).add(stem);
-            const palette = frosted && j > 2 && random() > .37 ? frostColors : pineColors;
-            const color = palette[Math.floor(random() * palette.length)];
-            needle(stem, end, tiny * (.009 + random() * .006), color);
+  // Each whorl carries long drooping leaders and shorter, raised interior fans.
+  for (let tier = 0; tier < 8; tier++) {
+    const seat = 1.56 + tier * .704;
+    const taper = 1 - .66 * (tier / 7) ** 2.3;
+    const span = crownRadius(seat - .44);
+    const spokes = Math.round(8 + 3.6 * span);
+    const tips = [];
+    tierTips.push(tips);
+    for (let spoke = 0; spoke < spokes * 2; spoke++) {
+      const inner = spoke % 2;
+      const angle = tier * 2.39996 + spoke * Math.PI / spokes + (random() - .5) * .12;
+      const reach = span * (.92 + random() * .14) * (inner ? .83 : 1);
+      const seatY = seat + (random() - .5) * .18 * taper + (inner ? .27 * taper : 0);
+      const sag = (.18 + .23 * reach) * (.84 + random() * .32);
+      const sweep = (random() - .5) * .27;
+      const stations = Math.round(9 + reach * 4);
+      let previous;
+      for (let step = 0; step <= stations; step++) {
+        const f = step / stations;
+        const bearing = angle + sweep * f;
+        const y = seatY + taper * (.16 * Math.sin(Math.PI * f) + .12 * Math.pow(f, 5)) - sag * Math.pow(f, 1.35);
+        const base = positionAlong(bearing, .035 + reach * f, y);
+        if (previous) axes.push({start: previous, end: base, width: (.013 + reach * .009) * (1.1 - .77 * f)});
+        previous = base;
+        const fan = (.22 + .24 * reach) * (.41 + .59 * Math.sin(Math.PI * (.12 + .85 * f))) * (.70 + .30 * taper);
+        for (const side of [-1, 1]) {
+          const direction = bearing + side * (.52 + random() * .46);
+          const length = fan * (.81 + .36 * random());
+          const twig = positionAlong(direction, length, (.13 + .20 * random()) * (1 - .33 * f) * taper);
+          needlesOnTwig(base, twig, direction, (.90 + .23 * random()) * (.62 + .38 * taper), .22 + .68 * f);
+          if (step % 4 === 1 && f < .88) {
+            const fork = base.clone().addScaledVector(twig, .4);
+            const heading = direction + side * .58;
+            needlesOnTwig(fork, positionAlong(heading, length * .59, .11), heading, .83, .58);
           }
         }
+        if (step % 3 === 1 && f < .88) {
+          const heading = bearing + .46 * Math.sin(spoke + step);
+          const rise = (.22 + random() * .30) * (1 - .38 * f);
+          needlesOnTwig(base, positionAlong(heading, .23 + .11 * random(), rise), heading, .79, .76);
+        }
+        if (!inner && step === stations - 1) tips.push({angle: bearing, point: base.clone()});
       }
     }
   }
+  for (let n = 0; n < 38; n++) {
+    const f = n / 37, angle = n * 2.4;
+    needlesOnTwig(new THREE.Vector3(0, firHeight - .87 + .79 * f, 0),
+      positionAlong(angle, .37 * (1 - f) + .009, .13 - .09 * f), angle, .86 - .50 * f, .9);
+  }
+
+  const skeleton = new THREE.InstancedMesh(new THREE.CylinderGeometry(.62, 1, 1, 5),
+    new THREE.MeshLambertMaterial({color: 0x493b2a}), axes.length);
+  const segment = new THREE.Object3D();
+  const delta = new THREE.Vector3();
+  axes.forEach(({start, end, width}, i) => {
+    delta.subVectors(end, start);
+    segment.scale.set(width, delta.length(), width);
+    segment.quaternion.setFromUnitVectors(up, delta.normalize());
+    segment.position.copy(start).lerp(end, .5);
+    segment.updateMatrix();
+    skeleton.setMatrixAt(i, segment.matrix);
+  });
+  scene.add(skeleton);
   const foliage = new THREE.BufferGeometry();
-  foliage.setAttribute('position', new THREE.Float32BufferAttribute(needles, 3));
-  foliage.setAttribute('color', new THREE.Float32BufferAttribute(needleColors, 3));
+  foliage.setAttribute('position', new THREE.Float32BufferAttribute(blades, 3));
+  foliage.setAttribute('color', new THREE.Float32BufferAttribute(bladeColors, 3));
   foliage.computeVertexNormals();
-  scene.add(new THREE.Mesh(foliage, new THREE.MeshLambertMaterial({vertexColors: true, side: THREE.DoubleSide})));
+  scene.add(new THREE.Mesh(foliage, new THREE.MeshLambertMaterial({
+    vertexColors: true, side: THREE.DoubleSide, emissive: 0x18351f, emissiveIntensity: .38,
+  })));
 
   const glows = [];
   const thread = [];
-  let wireLength = 0;
-  const strands = 9;
-  for (let i = 0; i <= 810; i++) {
-    const t = i / 810;
-    const y = .74 + 5.98 * t + .065 * Math.sin(t * 13 * TAU);
-    const angle = t * strands * TAU;
-    const radius = crownRadius(y) * (.92 + .045 * Math.cos(angle * 4 + 2.6)) + .068;
-    const spot = positionAlong(angle, radius, y);
-    if (thread.length) wireLength += spot.distanceTo(thread[thread.length - 1]);
-    thread.push(spot);
-    if (i % 3 === 0) {
-      const bulb = spot.clone().add(positionAlong(angle, .025, .02));
-      const tint = i % 12 === 0 ? 0xffba82 : 0xffdc9c;
-      glows.push({position: bulb, tint: new THREE.Color(tint), size: .18 + random() * .14,
-        phase: random() * TAU, distance: wireLength});
-    }
+  function onCrown(angle, y, offset = 0) {
+    const ripples = .033 * Math.cos(angle * 3 + y * 1.8) + .022 * Math.sin(5 * angle - y);
+    return positionAlong(angle, crownRadius(y) * (1 + ripples) + offset, y);
   }
-
+  const lampCount = 300;
+  for (let i = 0; i <= 1000; i++) {
+    const t = i / 1000, angle = (.06 + 10 * t) * TAU;
+    const y = 1.05 + 5.81 * t + .045 * Math.sin(angle * 1.25 + .4);
+    thread.push(onCrown(angle, y, .012));
+  }
+  const wire = new THREE.CatmullRomCurve3(thread);
+  wire.arcLengthDivisions = 1800;
+  const wireLength = wire.getLength();
+  // Approximate a 2700 K emitter on an sRGB display, with a pale hot core.
+  const ledWarmth = new THREE.Color(0xffa757);
+  const ledCore = ledWarmth.clone().lerp(new THREE.Color(0xfff1cc), .59);
+  wire.getSpacedPoints(lampCount - 1).forEach((position, i) => {
+    glows.push({position, tint: ledWarmth, size: .17 + random() * .10,
+      phase: random() * TAU, distance: wireLength * i / (lampCount - 1)});
+  });
   const wireGeometry = new THREE.BufferGeometry().setFromPoints(thread);
-  scene.add(new THREE.Line(wireGeometry, new THREE.LineBasicMaterial({color: 0x514a34, transparent: true, opacity: .48})));
-  const bulbGeometry = new THREE.SphereGeometry(.028, 7, 5);
+  scene.add(new THREE.Line(wireGeometry, new THREE.LineBasicMaterial({color: 0x203b28, transparent: true, opacity: .64})));
+  const bulbGeometry = new THREE.SphereGeometry(.016, 6, 4);
   const bulbs = new THREE.InstancedMesh(bulbGeometry, new THREE.MeshBasicMaterial({toneMapped: false}), glows.length);
   const bulbMatrix = new THREE.Matrix4();
   glows.forEach(({position}, i) => bulbs.setMatrixAt(i, bulbMatrix.makeTranslation(position.x, position.y, position.z)));
   scene.add(bulbs);
   // A few short-range lights give nearby needles and ornaments a warm reflection.
   const reflectedLights = [12, 86, 158, 223].map(index => {
-    const light = new THREE.PointLight(0xffc27f, 0, 1.35);
+    const light = new THREE.PointLight(ledWarmth, 0, 1.3);
     light.position.copy(glows[index].position);
     scene.add(light);
     return {light, index};
@@ -323,54 +400,153 @@ function createWinterScene(THREE, renderer) {
   reflectionTexture.colorSpace = THREE.SRGBColorSpace;
   reflectionTexture.mapping = THREE.EquirectangularReflectionMapping;
   const baubleMaterials = [
-    [0x8c1b34, .38, .84], [0xa9314a, .35, .69], [0xffb29e, .34, .55],
-    [0xffca79, .29, .74], [0xf9e8d2, .5, .27], [0x77203a, .29, .86],
+    [0xc59b52, .61, .58], [0x79142a, .19, .57],
+    [0xe4c49b, .34, .72], [0xf1eee4, .82, .10],
   ].map(([color, roughness, metalness]) => new THREE.MeshStandardMaterial({
-    color, roughness, metalness, envMap: reflectionTexture, envMapIntensity: 1.35,
+    color, roughness, metalness, envMap: reflectionTexture, envMapIntensity: 1.08,
   }));
-  const gold = new THREE.MeshStandardMaterial({color: 0xf0bc75, roughness: .33, metalness: .61, envMap: reflectionTexture});
-  const ornamentGeometry = new THREE.SphereGeometry(1, 21, 14);
-  const capGeometry = new THREE.CylinderGeometry(.038, .046, .049, 12);
-  const bandGeometry = new THREE.TorusGeometry(1, .019, 5, 34);
+  const gold = new THREE.MeshStandardMaterial({color: 0xc6a264, roughness: .44, metalness: .53, envMap: reflectionTexture});
+  const ornamentGeometry = new THREE.SphereGeometry(1, 18, 12);
+  const capGeometry = new THREE.CylinderGeometry(.021, .027, .032, 10);
+  const hangers = [];
+  const occupiedTips = new Set();
+  function hang(tier, azimuth, drop) {
+    const tips = tierTips[tier].filter(tip => !occupiedTips.has(tip));
+    const nearest = tips.reduce((best, tip) =>
+      Math.cos(tip.angle - azimuth) > Math.cos(best.angle - azimuth) ? tip : best);
+    occupiedTips.add(nearest);
+    const hook = nearest.point.clone();
+    const pendant = hook.clone();
+    pendant.y -= drop;
+    hangers.push(hook, pendant);
+    return pendant;
+  }
+  const perTier = [7, 6, 5, 4, 4, 3, 2, 1];
+  let ornament = 0;
+  perTier.forEach((count, tier) => {
+    for (let j = 0; j < count; j++, ornament++) {
+      const angle = 1.38 + tier * 2.4 + j * TAU / count;
+      const diameter = (.04 + .04 * (.24 * (1 - tier / 7) + .76 * random())) * unitsPerMetre;
+      const radius = diameter / 2;
+      const capPoint = hang(tier, angle, .085 + .055 * random());
+      const sphere = new THREE.Mesh(ornamentGeometry, baubleMaterials[ornament % 4]);
+      sphere.position.copy(capPoint);
+      sphere.position.y -= radius + .011;
+      sphere.scale.setScalar(radius);
+      const cap = new THREE.Mesh(capGeometry, gold);
+      cap.position.copy(capPoint);
+      scene.add(sphere, cap);
+    }
+  });
 
-  for (let i = 0; i < 59; i++) {
-    const t = (i + .55) / 59;
-    const y = .88 + 5.59 * t;
-    const angle = i * 2.39996 + (random() - .5) * .20;
-    const radius = crownRadius(y) * (.92 + random() * .09) + .058;
-    const position = positionAlong(angle, radius, y);
-    const size = (.115 + random() * .141) * (1 - .42 * t);
-    const sphere = new THREE.Mesh(ornamentGeometry, baubleMaterials[i % baubleMaterials.length]);
-    sphere.position.copy(position);
-    sphere.scale.set(size, size * 1.045, size);
-    const cap = new THREE.Mesh(capGeometry, gold);
-    cap.position.copy(position);
-    cap.position.y += size * 1.08;
-    const cord = new THREE.Line(
-      new THREE.BufferGeometry().setFromPoints([cap.position, cap.position.clone().add(new THREE.Vector3(-.045 * Math.cos(angle), .15, -.045 * Math.sin(angle)))]),
-      new THREE.LineBasicMaterial({color: 0xc9aa7b, transparent: true, opacity: .59})
-    );
-    scene.add(sphere, cap, cord);
-    if (i % 5 === 0 || i % 7 === 0) {
-      const band = new THREE.Mesh(bandGeometry, gold);
-      band.position.copy(position);
-      band.rotation.x = Math.PI / 2 + (random() - .5) * .88;
-      band.rotation.y = (random() - .5) * .86;
-      band.scale.setScalar(size * 1.006);
-      scene.add(band);
+  const satin = new THREE.MeshPhysicalMaterial({
+    color: 0xc5a166, roughness: .43, metalness: .24, side: THREE.DoubleSide,
+    sheen: .7, sheenColor: 0xffdc96, sheenRoughness: .42, envMap: reflectionTexture,
+  });
+  for (let strip = 0; strip < 2; strip++) {
+    const vertices = [], indices = [];
+    for (let i = 0; i <= 310; i++) {
+      const t = i / 310, angle = 1.1 + strip * Math.PI + t * 1.62 * TAU + .1 * Math.sin(11 * t);
+      const y = 6.67 - 5.58 * t + (.06 + .08 * t) * Math.sin(4 * angle);
+      const roll = .43 + .52 * Math.sin(angle * 3.2 + strip);
+      for (const side of [-1, 0, 1]) {
+        const width = side * (.029 + .012 * t);
+        const p = onCrown(angle, y, .025 + .048 * Math.sin(3 * angle + .6)
+          + width * Math.sin(roll) + (side === 0 ? .009 : 0));
+        vertices.push(p.x, y + width * Math.cos(roll), p.z);
+      }
+      if (i > 0) {
+        const k = i * 3;
+        indices.push(k - 3, k, k - 2, k - 2, k, k + 1, k - 2, k + 1, k - 1, k - 1, k + 1, k + 2);
+      }
+    }
+    const ribbon = new THREE.BufferGeometry();
+    ribbon.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+    ribbon.setIndex(indices);
+    ribbon.computeVertexNormals();
+    scene.add(new THREE.Mesh(ribbon, satin));
+  }
+
+  // Overlapping woody scales open towards the rounded end of each hanging cone.
+  const scales = [], scaleColors = [];
+  const umber = new THREE.Color(0x503524), ochre = new THREE.Color(0x967250);
+  for (let row = 0; row < 9; row++) {
+    const f = (row + .5) / 9, radius = .11 * Math.pow(Math.sin(Math.PI * f), .64) * (1.14 - .31 * f);
+    const count = Math.round(5 + 5 * Math.sin(Math.PI * f));
+    for (let j = 0; j < count; j++) {
+      const angle = TAU * j / count + row * 2.4, y = -.32 * f;
+      const root = positionAlong(angle, radius * .44, y + .045);
+      const left = positionAlong(angle - 2.6 / count, radius, y - .012);
+      const right = positionAlong(angle + 2.6 / count, radius, y - .012);
+      const point = positionAlong(angle, radius * 1.08, y - .037);
+      const ridge = positionAlong(angle, radius + .006, y + .009);
+      for (const v of [root, left, ridge, root, ridge, right, left, point, ridge, ridge, point, right]) {
+        scales.push(v.x, v.y, v.z);
+        const c = v === root ? umber : ochre;
+        const shade = v === point ? 1.12 : .65 + .35 * f;
+        scaleColors.push(c.r * shade, c.g * shade, c.b * shade);
+      }
     }
   }
+  const coneShape = new THREE.BufferGeometry();
+  coneShape.setAttribute('position', new THREE.Float32BufferAttribute(scales, 3));
+  coneShape.setAttribute('color', new THREE.Float32BufferAttribute(scaleColors, 3));
+  coneShape.computeVertexNormals();
+  const coneMaterial = new THREE.MeshStandardMaterial({vertexColors: true, roughness: .98, side: THREE.DoubleSide});
+  for (let i = 0; i < 6; i++) {
+    const cone = new THREE.Mesh(coneShape, coneMaterial);
+    cone.position.copy(hang(i, 1.86 + i * 2.4, .056));
+    cone.rotation.set(.12 * Math.cos(i), i * 1.47, .18 * Math.sin(i + .6));
+    scene.add(cone);
+  }
+
+  const orangeMap = paintedTexture(192, 192, (ctx) => {
+    ctx.translate(96, 96);
+    const pulp = ctx.createRadialGradient(-8, 4, 6, 0, 0, 96);
+    for (const [stop, color] of [[0, '#d7aa51'], [.44, '#b96927'], [.82, '#ce8535'],
+      [.86, '#ebbf70'], [.92, '#e8b665'], [.96, '#a95b28'], [1, '#814021']]) pulp.addColorStop(stop, color);
+    ctx.fillStyle = pulp;
+    ctx.fillRect(-96, -96, 192, 192);
+    for (let j = 0; j < 11; j++) {
+      const a = j * TAU / 11 + grainRandom() * .09;
+      ctx.strokeStyle = '#f5d09ab5';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath(); ctx.moveTo(-3, 2);
+      ctx.quadraticCurveTo(43 * Math.cos(a + .05), 43 * Math.sin(a + .05), 82 * Math.cos(a), 82 * Math.sin(a)); ctx.stroke();
+    }
+    for (let i = 0; i < 1900; i++) {
+      const a = grainRandom() * TAU, r = Math.sqrt(grainRandom()) * 81;
+      ctx.strokeStyle = i % 3 ? '#fed99a50' : '#71381765';
+      ctx.beginPath(); ctx.moveTo(r * Math.cos(a), r * Math.sin(a));
+      ctx.lineTo((r + 2) * Math.cos(a + .014), (r + 2) * Math.sin(a + .014)); ctx.stroke();
+    }
+  });
+  const orangeFace = new THREE.MeshStandardMaterial({map: orangeMap, roughness: .84});
+  const rind = new THREE.MeshStandardMaterial({color: 0x97552a, roughness: .92});
+  const sliceShape = new THREE.CylinderGeometry(.112, .114, .018, 40);
+  sliceShape.rotateX(Math.PI / 2);
+  for (const [i, tier] of [0, 2, 3, 5].entries()) {
+    const angle = 1.21 + i * 2.74;
+    const slice = new THREE.Mesh(sliceShape, [rind, orangeFace, orangeFace]);
+    slice.position.copy(hang(tier, angle, .06));
+    slice.position.y -= .10;
+    slice.rotation.set(.21 * Math.cos(i), Math.PI / 2 - angle, .25 * Math.sin(i + .5));
+    scene.add(slice);
+  }
+  scene.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(hangers),
+    new THREE.LineBasicMaterial({color: 0x967b54, transparent: true, opacity: .63})));
 
   // The topper is a bevelled, double-sided star that also turns with the tree.
   const star = new THREE.Group();
-  star.position.set(0, 7.23, 0);
+  const starRadius = .15 * unitsPerMetre / (1 + Math.cos(Math.PI / 5));
+  star.position.set(0, firHeight + starRadius * Math.cos(Math.PI / 5) - .025, 0);
   star.rotation.y = .22;
   const facets = [];
   const starColors = [];
   const border = [];
   for (let i = 0; i < 10; i++) {
     const angle = Math.PI / 2 + i * TAU / 10;
-    const radius = i % 2 ? .224 : .567;
+    const radius = starRadius * (i % 2 ? .425 : 1);
     border.push(new THREE.Vector3(radius * Math.cos(angle), radius * Math.sin(angle), 0));
   }
   const facetTints = [0xffe2a3, 0xd2a05d, 0xffedc1, 0xad6940].map(hex => new THREE.Color(hex));
@@ -378,7 +554,7 @@ function createWinterScene(THREE, renderer) {
     for (let i = 0; i < 10; i++) {
       const a = border[i];
       const b = border[(i + 1) % 10];
-      facets.push(0, .026, side * .19, ...(side > 0 ? a : b), ...(side > 0 ? b : a));
+      facets.push(0, .006, side * starRadius * .29, ...(side > 0 ? a : b), ...(side > 0 ? b : a));
       const tint = facetTints[(i + (side > 0 ? 0 : 2)) % facetTints.length];
       for (let v = 0; v < 3; v++) starColors.push(tint.r, tint.g, tint.b);
     }
@@ -425,7 +601,7 @@ function createWinterScene(THREE, renderer) {
       void main() {
         vec4 eye = modelViewMatrix * vec4(position, 1.0);
         strength = filament * (.96 + .04 * sin(time * .75 + phase));
-        flare = smoothstep(.29, .32, diameter);
+        flare = smoothstep(.24, .27, diameter);
         gl_PointSize = clamp(focalPixels * diameter / -eye.z, 2.0, 54.0);
         gl_Position = projectionMatrix * eye;
         vTint = tint;
@@ -485,14 +661,25 @@ function createWinterScene(THREE, renderer) {
   ground.position.y = -.09;
   scene.add(ground);
 
-  const wrapColors = [0x76233e, 0x4f2536, 0xc59b7f, 0x93565d, 0x573650];
-  function present(x, z, width, height, depth, rotation, color, ribbonColor) {
+  const paperGrain = paintedTexture(96, 96, (ctx, w, h) => {
+    ctx.fillStyle = '#f7efe2'; ctx.fillRect(0, 0, w, h);
+    for (let i = 0; i < 1800; i++) {
+      ctx.fillStyle = i % 3 ? '#98754d34' : '#fff8e570';
+      ctx.fillRect(grainRandom() * w, grainRandom() * h, .65 + grainRandom() * 2.1, .7);
+    }
+  });
+  function skirtHeight(f, angle) {
+    const fold = .5 + .5 * Math.cos(11 * angle + 1.2 * Math.sin(3 * angle) + 2.1 * f);
+    return -.075 + .19 * (1 - f) ** 2 + (.012 + .14 * Math.sin(Math.PI * f)) * fold;
+  }
+  function present(x, z, width, height, depth, rotation, color) {
     giftShadows.push(new THREE.Vector3(x, -z, Math.max(width, depth) * .74));
     const gift = new THREE.Group();
-    gift.position.set(x, -.065, z);
+    const onSkirt = THREE.MathUtils.clamp((Math.hypot(x, z) - .30) / 2.17, 0, 1);
+    gift.position.set(x, skirtHeight(onSkirt, Math.atan2(z, x)) - .018, z);
     gift.rotation.y = rotation;
-    const wrapping = new THREE.MeshStandardMaterial({color, roughness: .83});
-    const ribbon = new THREE.MeshStandardMaterial({color: ribbonColor, roughness: .4, metalness: .39, envMap: reflectionTexture});
+    const wrapping = new THREE.MeshStandardMaterial({color, map: paperGrain, roughness: .94});
+    const ribbon = new THREE.MeshStandardMaterial({color: 0x94243a, roughness: .45, metalness: .16, envMap: reflectionTexture});
     function box(w, h, d, y, material) {
       const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material);
       mesh.position.y = y;
@@ -513,13 +700,57 @@ function createWinterScene(THREE, renderer) {
     }
     scene.add(gift);
   }
-  present(-1.26, 1.19, .83, .51, .60, -.23, wrapColors[0], 0xf1be7c);
-  present(-.65, 1.84, .51, .32, .48, .29, wrapColors[2], 0x702541);
-  present(.89, 1.58, .98, .63, .72, .22, wrapColors[1], 0xe9b371);
-  present(1.58, .93, .51, .36, .48, -.42, wrapColors[3], 0xf0cf9d);
-  present(.12, -1.87, .94, .59, .72, -.31, wrapColors[4], 0xe8c295);
-  present(-1.57, -.84, .61, .42, .54, .11, wrapColors[0], 0xe9af77);
-  present(1.44, -.63, .49, .29, .44, .57, wrapColors[2], 0x782d49);
+  present(-1.35, .97, .82, .45, .57, -.27, 0xbe9366);
+  present(-1.64, 1.50, .49, .32, .41, .18, 0xcda878);
+  present(1.09, 1.40, .76, .51, .56, .20, 0xb58960);
+  present(1.69, .89, .47, .32, .41, -.39, 0xcd9e70);
+  present(.13, -1.55, .72, .45, .53, -.27, 0xba926a);
+  present(-1.38, -.82, .54, .36, .43, .12, 0xc6a277);
+  present(1.39, -.68, .47, .28, .39, .52, 0xb88b61);
+
+  const knitting = paintedTexture(64, 64, (ctx, w, h) => {
+    ctx.fillStyle = '#bfad97'; ctx.fillRect(0, 0, w, h);
+    for (let row = -1; row <= 4; row++) {
+      for (let col = -1; col <= 4; col++) {
+        const x = col * 16, y = row * 16 + (col % 2) * 1.5;
+        for (const [width, color] of [[5.8, '#b29f88'], [4.3, '#d6c7af'], [1.2, '#e9ddc6']]) {
+          ctx.strokeStyle = color; ctx.lineWidth = width; ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(x - 6, y - 2); ctx.quadraticCurveTo(x - 5, y + 5, x, y + 12);
+          ctx.moveTo(x + 6, y - 2); ctx.quadraticCurveTo(x + 5, y + 5, x, y + 12); ctx.stroke();
+        }
+      }
+    }
+  });
+  const clothVertices = [], clothUVs = [], clothColors = [], clothIndices = [];
+  for (let ring = 0; ring <= 18; ring++) {
+    const f = ring / 18;
+    for (let k = 0; k <= 144; k++) {
+      const angle = k * TAU / 144;
+      const r = .30 + f * (2.17 + .037 * Math.cos(11 * angle + Math.sin(3 * angle)) + .065 * Math.sin(3 * angle));
+      const x = r * Math.cos(angle), z = r * Math.sin(angle);
+      const y = skirtHeight(f, angle);
+      clothVertices.push(x, y, z); clothUVs.push(29 * k / 144, 8 * f);
+      let shade = .86 - .50 * Math.exp(-.42 * r * r);
+      for (const gift of giftShadows) {
+        const d2 = ((x - gift.x) ** 2 + (z + gift.y) ** 2) / (gift.z * gift.z);
+        shade -= .22 * Math.exp(-2.3 * d2);
+      }
+      clothColors.push(shade, shade, shade);
+      if (ring && k) {
+        const n = ring * 145 + k;
+        clothIndices.push(n - 146, n - 145, n, n - 146, n, n - 1);
+      }
+    }
+  }
+  const skirt = new THREE.BufferGeometry();
+  skirt.setAttribute('position', new THREE.Float32BufferAttribute(clothVertices, 3));
+  skirt.setAttribute('uv', new THREE.Float32BufferAttribute(clothUVs, 2));
+  skirt.setAttribute('color', new THREE.Float32BufferAttribute(clothColors, 3));
+  skirt.setIndex(clothIndices); skirt.computeVertexNormals();
+  scene.add(new THREE.Mesh(skirt, new THREE.MeshStandardMaterial({
+    color: 0xf3e5cf, map: knitting, bumpMap: knitting, bumpScale: .012, vertexColors: true, roughness: 1, side: THREE.DoubleSide,
+  })));
 
   // Snow occupies a volume around the tree. A six-armed crystal is drawn once.
   const snowTexture = document.createElement('canvas');
@@ -553,7 +784,7 @@ function createWinterScene(THREE, renderer) {
     snowPositions.set([(random() - .5) * 30, random() * 14 - .16, (random() - .5) * 27], i * 3);
     snowSizes[i] = random() < .12 ? .095 + random() * .10 : .018 + random() * .065;
     snowPhases[i] = random() * TAU;
-    snowSpeeds[i] = .19 + random() * .31;
+    snowSpeeds[i] = .14 + random() * .23;
   }
   const snowGeometry = new THREE.BufferGeometry();
   snowGeometry.setAttribute('position', new THREE.BufferAttribute(snowPositions, 3));
@@ -576,7 +807,7 @@ function createWinterScene(THREE, renderer) {
         size = clamp(focalPixels * diameter / max(.5, -eye.z), 1.05, 36.0);
         gl_PointSize = size;
         spin = phase + time * (.14 + speed * .23);
-        softness = 1.0 - smoothstep(2.1, 4.6, -eye.z);
+        softness = max(1.0 - smoothstep(3.0, 7.0, -eye.z), .72 * smoothstep(18.0, 29.0, -eye.z));
         strength = (.39 + .31 * sin(phase * 3.0)) * smoothstep(.55, 1.7, -eye.z) * (1.0 - smoothstep(14.0, 31.0, -eye.z));
         strength *= smoothstep(-.16, .28, point.y) * (1.0 - smoothstep(13.2, 13.84, point.y));
         gl_Position = projectionMatrix * eye;
@@ -612,11 +843,11 @@ function createWinterScene(THREE, renderer) {
   const bulbColor = new THREE.Color();
   let openingTime = motion.matches ? openingDuration : 0;
   function lightTree() {
-    glows.forEach(({distance, tint}, i) => {
+    glows.forEach(({distance}, i) => {
       const arrival = firstBulbAt + travelTime * distance / wireLength;
       const heat = THREE.MathUtils.smoothstep(openingTime, arrival, arrival + warmup);
       filament.setX(i, heat);
-      bulbColor.lerpColors(unlitGlass, ember, heat).lerp(tint, heat * heat);
+      bulbColor.lerpColors(unlitGlass, ember, heat).lerp(ledCore, heat * heat);
       bulbs.setColorAt(i, bulbColor);
     });
     bulbs.instanceColor.needsUpdate = true;
@@ -628,7 +859,7 @@ function createWinterScene(THREE, renderer) {
     starMaterial.emissiveIntensity = 1.18 * starHeat;
     starEdge.material.opacity = .08 + .64 * starHeat;
     starHalo.material.opacity = starHeat;
-    starHalo.scale.setScalar(2.3 + 1.15 * starHeat);
+    starHalo.scale.setScalar(1.12 + .78 * starHeat);
     starLight.intensity = .55 * starHeat;
   }
   lightTree();
