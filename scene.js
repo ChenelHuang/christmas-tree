@@ -269,14 +269,15 @@ function createGreetingInk() {
 }
 
 // The same traveling edge fades the light points out as the original needles appear.
+const branchReveal = {start: .31, baseHeight: .48, secondsPerUnit: .46, overlap: .45, duration: .87};
 const winterReveal = `
   float arrivalAt(float height) {
-    return .31 + max(0.0, height - .48) * .46;
+    return ${branchReveal.start} + max(0.0, height - ${branchReveal.baseHeight}) * ${branchReveal.secondsPerUnit};
   }
   float evergreenAt(vec3 point, float now) {
     float irregularity = .11 * sin(point.x * 5.7 + point.z * 4.3 + point.y * 1.2);
-    float arrives = arrivalAt(point.y) + .45 + irregularity;
-    return smoothstep(arrives, arrives + .87, now);
+    float arrives = arrivalAt(point.y) + ${branchReveal.overlap} + irregularity;
+    return smoothstep(arrives, arrives + ${branchReveal.duration}, now);
   }
 `;
 
@@ -302,7 +303,7 @@ function addEvergreen(THREE, scene, openingUniform, positionAlong, crownRadius) 
   }
 
   // Needle sprays grow from real branches, with pale tips on their upper faces.
-  const needles = [];
+  const needles = [], hooks = [];
   const needleColors = [];
   const pineColors = [0x19372f, 0x2d5949, 0x1d443b, 0x385e51, 0x4d7262, 0x2b4c45].map(hex => new THREE.Color(hex));
   const frostColors = [0x759589, 0x98ac9f, 0xabbdbd].map(hex => new THREE.Color(hex));
@@ -379,6 +380,7 @@ function addEvergreen(THREE, scene, openingUniform, positionAlong, crownRadius) 
         const direction = angle + (step % 2 ? 1 : -1) * (.63 + random() * .64);
         const twigLength = tiny * (.2 + random() * .32) * (1 - .57 * t);
         const twig = positionAlong(direction, twigLength, tiny * (.05 + random() * .19));
+        if (t > .65 && step % 2 === 0) hooks.push(base.clone().addScaledVector(twig, .72));
         if (t > .58 && step % 3 === 0) branchTip(base, twig, direction, tiny, frosted);
         const twigSteps = 7;
         for (let n = 0; n <= twigSteps; n++) {
@@ -402,6 +404,7 @@ function addEvergreen(THREE, scene, openingUniform, positionAlong, crownRadius) 
   foliage.setAttribute('color', new THREE.Float32BufferAttribute(needleColors, 3));
   foliage.computeVertexNormals();
   scene.add(new THREE.Mesh(foliage, fadingMaterial(new THREE.MeshLambertMaterial({vertexColors: true, side: THREE.DoubleSide}))));
+  return hooks;
 }
 
 function createWinterScene(THREE, renderer) {
@@ -597,7 +600,7 @@ function createWinterScene(THREE, renderer) {
   crestDust.frustumCulled = false;
   crestDust.renderOrder = 2;
   scene.add(crestDust);
-  addEvergreen(THREE, scene, crownUniforms.opening, positionAlong, crownRadius);
+  const branchHooks = addEvergreen(THREE, scene, crownUniforms.opening, positionAlong, crownRadius);
 
   const glows = [];
   const thread = [];
@@ -732,7 +735,6 @@ function createWinterScene(THREE, renderer) {
   const capGeometry = new THREE.CylinderGeometry(.038, .046, .049, 12);
   const bandGeometry = new THREE.TorusGeometry(1, .019, 5, 34);
   const ornaments = [];
-  const ornamentCenters = [], ornamentOffsets = [], ornamentTimes = [];
 
   const ornamentCount = 45;
   for (let i = 0; i < ornamentCount; i++) {
@@ -740,38 +742,38 @@ function createWinterScene(THREE, renderer) {
     const y = .88 + 5.59 * t;
     const angle = i * 2.39996 + (random() - .5) * .20;
     const radius = crownRadius(y) * (.92 + random() * .09) + .058;
-    const position = positionAlong(angle, radius, y);
     const size = (.109 + random() * .121) * (1 - .37 * t);
+    const intendedHook = positionAlong(angle, radius, y + size * 1.08 + .12);
+    const hook = branchHooks.reduce((nearest, tip) =>
+      tip.distanceToSquared(intendedHook) < nearest.distanceToSquared(intendedHook) ? tip : nearest);
+    const position = hook.clone();
+    position.y -= size * 1.08 + .12;
+    position.add(positionAlong(angle, size * .30, 0));
     const material = baubleMaterials[i % baubleMaterials.length].clone();
-    material.emissive.copy(material.color).lerp(new THREE.Color(0xffca83), .28);
-    material.emissiveIntensity = 0;
+    material.alphaHash = true;
+    const capGold = gold.clone();
+    capGold.alphaHash = true;
     const sphere = new THREE.Mesh(ornamentGeometry, material);
     sphere.position.copy(position);
     sphere.scale.set(size, size * 1.045, size);
     const closestBulb = glows.reduce((closest, bulb) =>
       bulb.position.distanceToSquared(position) < closest.position.distanceToSquared(position) ? bulb : closest);
-    const cap = new THREE.Mesh(capGeometry, gold);
+    const cap = new THREE.Mesh(capGeometry, capGold);
     cap.position.copy(position);
     cap.position.y += size * 1.08;
     const cord = new THREE.Line(
-      new THREE.BufferGeometry().setFromPoints([cap.position, cap.position.clone().add(new THREE.Vector3(-.045 * Math.cos(angle), .15, -.045 * Math.sin(angle)))]),
+      new THREE.BufferGeometry().setFromPoints([cap.position, hook]),
       new THREE.LineBasicMaterial({color: 0xc9aa7b, transparent: true, opacity: .59})
     );
     const ornament = new THREE.Group();
     ornament.add(sphere, cap, cord);
     scene.add(ornament);
-    ornaments.push({ornament, material, center: position, distance: closestBulb.distance});
-    for (let dot = 0; dot < 28; dot++) {
-      const f = (dot + .5) / 28;
-      const ry = 2 * f - 1;
-      const angle = dot * 2.39996 + i;
-      const offset = positionAlong(angle, size * Math.sqrt(1 - ry * ry), ry * size);
-      ornamentCenters.push(...position);
-      ornamentOffsets.push(...offset);
-      ornamentTimes.push(closestBulb.distance / wireLength);
-    }
+    const {start, baseHeight, secondsPerUnit, overlap} = branchReveal;
+    const twigArrival = start + Math.max(0, hook.y - baseHeight) * secondsPerUnit + overlap
+      + .11 * Math.sin(hook.x * 5.7 + hook.z * 4.3 + hook.y * 1.2);
+    ornaments.push({ornament, material, capGold, cord, twigArrival, distance: closestBulb.distance});
     if (i % 5 === 0 || i % 7 === 0) {
-      const band = new THREE.Mesh(bandGeometry, gold);
+      const band = new THREE.Mesh(bandGeometry, capGold);
       band.position.copy(position);
       band.rotation.x = Math.PI / 2 + (random() - .5) * .88;
       band.rotation.y = (random() - .5) * .86;
@@ -779,40 +781,6 @@ function createWinterScene(THREE, renderer) {
       ornament.add(band);
     }
   }
-  const ornamentDust = new THREE.BufferGeometry();
-  ornamentDust.setAttribute('position', new THREE.Float32BufferAttribute(ornamentCenters, 3));
-  ornamentDust.setAttribute('fromCenter', new THREE.Float32BufferAttribute(ornamentOffsets, 3));
-  ornamentDust.setAttribute('wireDistance', new THREE.Float32BufferAttribute(ornamentTimes, 1));
-  const ornamentParticles = new THREE.Points(ornamentDust, new THREE.ShaderMaterial({
-    uniforms: {...crownUniforms, front: ribbonUniforms.front, tail: ribbonUniforms.tail},
-    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-    vertexShader: `
-      uniform float front, tail, focalPixels;
-      attribute vec3 fromCenter;
-      attribute float wireDistance;
-      varying float light;
-      void main() {
-        float arrives = front - wireDistance;
-        float collides = smoothstep(-.046, .01, arrives);
-        float leaves = 1.0 - smoothstep(.016, .12, arrives);
-        vec3 p = position + fromCenter * mix(3.2, .92, collides);
-        p.y -= .15 * (1.0 - collides);
-        vec4 eye = modelViewMatrix * vec4(p, 1.0);
-        gl_Position = projectionMatrix * eye;
-        gl_PointSize = clamp(focalPixels * .061 / max(1.0, -eye.z), 1.3, 9.0);
-        light = collides * leaves * tail;
-      }
-    `,
-    fragmentShader: `
-      varying float light;
-      void main() {
-        float r = length(gl_PointCoord - .5) * 2.0;
-        gl_FragColor = vec4(1.0, .76, .47, light * exp(-4.1 * r * r) * (1.0 - smoothstep(.6, 1.0, r)));
-      }
-    `,
-  }));
-  scene.add(ornamentParticles);
-
   // The topper is a bevelled, double-sided star that also turns with the tree.
   const star = new THREE.Group();
   star.position.set(0, 7.23, 0);
@@ -1193,20 +1161,25 @@ function createWinterScene(THREE, renderer) {
     travellingReflection.position.copy(lead.position).lerp(following.position, between);
     const head = smoothstep(openingTime, firstBulbAt - .15, firstBulbAt + .09)
       * (1 - smoothstep(openingTime, strandEnd - .06, strandEnd + .28));
-    travellingReflection.intensity = .42 * head;
+    travellingReflection.intensity = .55 * head;
     crownUniforms.lightHeight.value = travellingReflection.position.y;
     ribbonTip.position.copy(travellingReflection.position);
     ribbonTip.material.opacity = .87 * head;
 
-    for (const {ornament, material, center, distance} of ornaments) {
-      const arrival = firstBulbAt + travelTime * distance / wireLength;
-      const settled = smoothstep(openingTime, arrival + .045, arrival + .39);
-      const reflected = smoothstep(openingTime, arrival, arrival + .19)
-        * (1 - smoothstep(openingTime, arrival + .24, arrival + .69));
-      material.emissiveIntensity = settled * .13 + reflected * .57;
-      ornament.visible = settled > .006;
-      ornament.scale.setScalar(Math.max(.05, settled));
-      ornament.position.copy(center).multiplyScalar(1 - ornament.scale.x);
+    // The hook follows the foliage reveal. The passing lamp changes the finish separately.
+    for (const {ornament, material, capGold, cord, twigArrival, distance} of ornaments) {
+      const revealed = smoothstep(openingTime, twigArrival + .24, twigArrival + branchReveal.duration + .08);
+      ornament.visible = revealed > 0;
+      material.opacity = revealed;
+      capGold.opacity = revealed;
+      cord.material.opacity = .59 * revealed;
+
+      const wireArrival = firstBulbAt + travelTime * distance / wireLength;
+      const arrival = Math.max(wireArrival, twigArrival + .58);
+      const lit = smoothstep(openingTime, arrival, arrival + .58);
+      const passing = smoothstep(openingTime, arrival, arrival + .17)
+        * (1 - smoothstep(openingTime, arrival + .18, arrival + .64));
+      material.envMapIntensity = .34 + .31 * room + .70 * lit + .33 * passing;
     }
 
     const starHeat = smoothstep(openingTime, strandEnd - .10, starSettled);
