@@ -77,24 +77,24 @@ h1 {
   text-wrap: nowrap;
   text-shadow: 0 2px 26px #080911a8;
 }
-.greeting-script,
-.greeting p {
+.greeting-script {
   font-family: 'Explora', 'Cormorant Garamond', 'Baskerville', Georgia, serif;
   letter-spacing: normal;
 }
 h1 em {
+  display: inline-block;
   color: #f5c9a6;
   font-family: 'Songti SC', SimSun, STSong, 'Noto Serif CJK SC', 'Noto Serif SC', serif;
   font-style: normal;
   font-weight: inherit;
+  transform: skewX(-6deg);
 }
 .divider { width: 3rem; height: 1px; background: #e7ba8e80; margin-block: 1.65rem 1.25rem; }
 .greeting p {
   margin: 0;
   color: #f0ded3;
-  font-size: clamp(1.35rem, 1.8vw, 1.65rem);
-  font-weight: 400;
-  line-height: 1.2;
+  font: 400 clamp(1rem, 1.32vw, 1.23rem)/1.6 'Cormorant Garamond', 'Baskerville', Georgia, serif;
+  letter-spacing: .018em;
 }
 
 .scene-tools {
@@ -136,7 +136,7 @@ svg { width: 1.13rem; height: 1.13rem; fill: none; stroke: currentColor; stroke-
   .eyebrow { justify-content: center; }
   h1 { font-size: clamp(2.6rem, 8.5vw, 4.4rem); margin-top: .65rem; }
   .divider { margin: .7rem auto .5rem; width: 2rem; }
-  .greeting p { font-size: 1.25rem; line-height: 1.1; }
+  .greeting p { font-size: 1rem; line-height: 1.38; }
   .controls-hint { flex-wrap: wrap; gap: .25rem .8rem; }
   .scene-tools { gap: .5rem; }
 }
@@ -145,7 +145,7 @@ svg { width: 1.13rem; height: 1.13rem; fill: none; stroke: currentColor; stroke-
   h1 { font-size: clamp(2.25rem, 8.7vh, 3.8rem); margin-top: .5rem; }
   .greeting { top: 43%; }
   .divider { margin-block: .6rem .4rem; }
-  .greeting p { font-size: 1.15rem; line-height: 1.07; }
+  .greeting p { font-size: .98rem; line-height: 1.25; }
 }
 
 @media (max-height: 620px) and (max-width: 900px) and (orientation: portrait) {
