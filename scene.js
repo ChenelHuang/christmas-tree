@@ -243,13 +243,17 @@ function createGreetingInk() {
     width += advance;
   }
 
-  const orange = [
-    'M6 30 Q19 29 38 27', 'M22 9 Q22 49 19 87', 'M22 32 Q14 56 4 66', 'M25 39 Q31 44 36 54',
-    'M45 15 Q52 13 64 10 Q61 28 39 47', 'M46 23 Q52 27 55 34',
-    'M68 13 Q76 28 96 44', 'M81 12 L72 22', 'M89 19 L81 29',
-    'M51 40 Q62 38 77 39', 'M48 48 L49 62',
-    'M49 48 Q66 46 82 47 L78 62', 'M50 62 L77 61',
-    'M53 66 Q58 70 60 76', 'M75 65 L69 77', 'M41 82 Q65 78 93 80',
+  const chen = [
+    'M12 17 Q23 15 34 14 Q27 27 23 34 C33 39 40 52 30 57 Q26 58 21 53',
+    'M12 17 Q13 53 11 86',
+    'M41 22 Q65 19 94 18',
+    'M45 35 Q46 50 45 63',
+    'M46 35 Q63 33 87 33 Q86 46 84 60',
+    'M46 47 Q64 45 85 45',
+    'M46 61 Q63 59 84 59',
+    'M66 11 Q65 50 65 87',
+    'M64 61 Q56 74 33 86',
+    'M66 62 Q78 76 96 84',
   ];
   const fruit = [
     'M7 22 Q51 17 94 19', 'M31 9 Q32 19 34 29', 'M68 8 Q66 18 63 29',
@@ -257,7 +261,7 @@ function createGreetingInk() {
     'M29 45 Q48 44 73 44', 'M28 58 Q49 56 74 57', 'M51 34 Q51 61 50 88',
     'M14 68 Q49 65 88 66', 'M47 69 Q32 81 10 86', 'M55 70 Q73 81 94 85',
   ];
-  const nameStrokes = [...orange.map(stroke => [stroke, 0, 3.52]), ...fruit.map(stroke => [stroke, 108, 3.62])];
+  const nameStrokes = [...chen.map(stroke => [stroke, 0, 3.52]), ...fruit.map(stroke => [stroke, 108, 3.62])];
   return {
     english: createLettering(headline, width + 19, 94, scriptStrokes),
     name: createLettering(recipient, 221, 101, nameStrokes),
