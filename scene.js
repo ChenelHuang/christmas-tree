@@ -269,12 +269,8 @@ function createWinterScene(THREE, renderer) {
   scene.add(new THREE.Mesh(foliage, new THREE.MeshLambertMaterial({vertexColors: true, side: THREE.DoubleSide})));
 
   const glows = [];
-  function lightAt(position, tint, size, phase = random() * TAU) {
-    glows.push({position, tint: new THREE.Color(tint), size, phase});
-  }
-
   const thread = [];
-  const bulbPositions = [];
+  let wireLength = 0;
   const strands = 9;
   for (let i = 0; i <= 810; i++) {
     const t = i / 810;
@@ -282,22 +278,30 @@ function createWinterScene(THREE, renderer) {
     const angle = t * strands * TAU;
     const radius = crownRadius(y) * (.92 + .045 * Math.cos(angle * 4 + 2.6)) + .068;
     const spot = positionAlong(angle, radius, y);
+    if (thread.length) wireLength += spot.distanceTo(thread[thread.length - 1]);
     thread.push(spot);
     if (i % 3 === 0) {
       const bulb = spot.clone().add(positionAlong(angle, .025, .02));
       const tint = i % 12 === 0 ? 0xffba82 : 0xffdc9c;
-      bulbPositions.push(bulb);
-      lightAt(bulb, tint, .15 + random() * .14);
+      glows.push({position: bulb, tint: new THREE.Color(tint), size: .18 + random() * .14,
+        phase: random() * TAU, distance: wireLength});
     }
   }
 
   const wireGeometry = new THREE.BufferGeometry().setFromPoints(thread);
-  scene.add(new THREE.Line(wireGeometry, new THREE.LineBasicMaterial({color: 0x806846, transparent: true, opacity: .38})));
+  scene.add(new THREE.Line(wireGeometry, new THREE.LineBasicMaterial({color: 0x514a34, transparent: true, opacity: .48})));
   const bulbGeometry = new THREE.SphereGeometry(.028, 7, 5);
-  const bulbs = new THREE.InstancedMesh(bulbGeometry, new THREE.MeshBasicMaterial({color: 0xffe5aa, toneMapped: false}), bulbPositions.length);
+  const bulbs = new THREE.InstancedMesh(bulbGeometry, new THREE.MeshBasicMaterial({toneMapped: false}), glows.length);
   const bulbMatrix = new THREE.Matrix4();
-  bulbPositions.forEach((bulb, i) => bulbs.setMatrixAt(i, bulbMatrix.makeTranslation(bulb.x, bulb.y, bulb.z)));
+  glows.forEach(({position}, i) => bulbs.setMatrixAt(i, bulbMatrix.makeTranslation(position.x, position.y, position.z)));
   scene.add(bulbs);
+  // A few short-range lights give nearby needles and ornaments a warm reflection.
+  const reflectedLights = [12, 86, 158, 223].map(index => {
+    const light = new THREE.PointLight(0xffc27f, 0, 1.35);
+    light.position.copy(glows[index].position);
+    scene.add(light);
+    return {light, index};
+  });
 
   // A tiny hand-painted environment gives the baubles soft window reflections.
   const reflections = document.createElement('canvas');
@@ -383,45 +387,45 @@ function createWinterScene(THREE, renderer) {
   starGeometry.setAttribute('position', new THREE.Float32BufferAttribute(facets, 3));
   starGeometry.setAttribute('color', new THREE.Float32BufferAttribute(starColors, 3));
   starGeometry.computeVertexNormals();
-  star.add(new THREE.Mesh(starGeometry, new THREE.MeshStandardMaterial({
-    color: 0xffdda1, vertexColors: true, emissive: 0xffb055, emissiveIntensity: .27, roughness: .32, metalness: .36,
-  })));
-  const starEdge = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(border), new THREE.LineBasicMaterial({color: 0xffe5ac}));
+  const brass = new THREE.Color(0x997548);
+  const litGold = new THREE.Color(0xffdda1);
+  const starMaterial = new THREE.MeshStandardMaterial({
+    color: brass, vertexColors: true, emissive: 0xffb95e, emissiveIntensity: 0, roughness: .35, metalness: .48,
+  });
+  star.add(new THREE.Mesh(starGeometry, starMaterial));
+  const starEdge = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(border), new THREE.LineBasicMaterial({color: 0xffe4b2, transparent: true, opacity: .08}));
   star.add(starEdge);
   scene.add(star);
   const starHalo = new THREE.Sprite(new THREE.SpriteMaterial({
-    map: gradientTexture(128, [[0, '#ffe1a9bf'], [.16, '#ffbc6f68'], [.43, '#ffa27626'], [1, '#ffa27600']]),
-    depthWrite: false, blending: THREE.AdditiveBlending, opacity: .87,
+    map: gradientTexture(128, [[0, '#fff1cdeb'], [.12, '#ffda9994'], [.38, '#ffbc6a36'], [.70, '#ffac6110'], [1, '#ffac6100']]),
+    depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0,
   }));
   starHalo.position.copy(star.position);
-  starHalo.scale.set(3.1, 3.1, 1);
-  scene.add(starHalo);
+  const starLight = new THREE.PointLight(0xffcf94, 0, 2.25);
+  starLight.position.copy(star.position);
+  starLight.position.y += .18;
+  scene.add(starHalo, starLight);
 
   const lightGeometry = new THREE.BufferGeometry().setFromPoints(glows.map(glow => glow.position));
   lightGeometry.setAttribute('tint', new THREE.Float32BufferAttribute(glows.flatMap(({tint}) => [tint.r, tint.g, tint.b]), 3));
   lightGeometry.setAttribute('diameter', new THREE.Float32BufferAttribute(glows.map(glow => glow.size), 1));
   lightGeometry.setAttribute('phase', new THREE.Float32BufferAttribute(glows.map(glow => glow.phase), 1));
-  const lightFront = {value: 0};
-  const risingLight = `
-    uniform float lightFront;
-    float lightAtHeight(float height) {
-      return smoothstep(0.0, 1.45, lightFront - height);
-    }
-  `;
-  const glowUniforms = {time: {value: 0}, focalPixels: {value: 1}, lightFront};
+  const filament = new THREE.Float32BufferAttribute(new Float32Array(glows.length), 1);
+  filament.setUsage(THREE.DynamicDrawUsage);
+  lightGeometry.setAttribute('filament', filament);
+  const glowUniforms = {time: {value: 0}, focalPixels: {value: 1}};
   const glowMaterial = new THREE.ShaderMaterial({
     uniforms: glowUniforms, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
     vertexShader: `
       uniform float time, focalPixels;
-      ${risingLight}
       attribute vec3 tint;
-      attribute float diameter, phase;
+      attribute float diameter, phase, filament;
       varying vec3 vTint;
       varying float strength, flare;
       void main() {
         vec4 eye = modelViewMatrix * vec4(position, 1.0);
-        strength = lightAtHeight(position.y) * (.80 + .20 * sin(time * .75 + phase));
-        flare = smoothstep(.265, .29, diameter);
+        strength = filament * (.96 + .04 * sin(time * .75 + phase));
+        flare = smoothstep(.29, .32, diameter);
         gl_PointSize = clamp(focalPixels * diameter / -eye.z, 2.0, 54.0);
         gl_Position = projectionMatrix * eye;
         vTint = tint;
@@ -598,33 +602,34 @@ function createWinterScene(THREE, renderer) {
   snowfall.renderOrder = 5;
   scene.add(snowfall);
 
-  const openingDuration = 4.8;
+  const firstBulbAt = .18;
+  const travelTime = 5.5;
+  const warmup = .22;
+  const strandEnd = firstBulbAt + travelTime + warmup;
+  const openingDuration = strandEnd + 1.25;
+  const unlitGlass = new THREE.Color(0x3e382e);
+  const ember = new THREE.Color(0xff8a36);
+  const bulbColor = new THREE.Color();
   let openingTime = motion.matches ? openingDuration : 0;
-  function shadeByHeight(shader) {
-    shader.uniforms.lightFront = lightFront;
-    shader.vertexShader = 'varying float vTreeHeight;\n' + shader.vertexShader.replace(
-      '#include <project_vertex>', `
-        #include <project_vertex>
-        vec4 treePosition = vec4(transformed, 1.0);
-        #ifdef USE_INSTANCING
-          treePosition = instanceMatrix * treePosition;
-        #endif
-        vTreeHeight = (modelMatrix * treePosition).y;`);
-    shader.fragmentShader = risingLight + '\nvarying float vTreeHeight;\n' + shader.fragmentShader.replace(
-      '#include <opaque_fragment>', `
-        outgoingLight *= mix(.014, 1.0, lightAtHeight(vTreeHeight));
-        #include <opaque_fragment>`);
-  }
-  scene.traverse(({material}) => {
-    if (material?.isMeshStandardMaterial || material?.isMeshLambertMaterial ||
-        material?.isMeshBasicMaterial || material?.isLineBasicMaterial) {
-      material.onBeforeCompile = shadeByHeight;
-    }
-  });
   function lightTree() {
-    // Travel in world space so orbiting or zooming keeps the light on the same branches.
-    lightFront.value = THREE.MathUtils.lerp(-.1, 9.35, openingTime / openingDuration);
-    starHalo.material.opacity = .87 * THREE.MathUtils.smoothstep(lightFront.value, star.position.y, 9.35);
+    glows.forEach(({distance, tint}, i) => {
+      const arrival = firstBulbAt + travelTime * distance / wireLength;
+      const heat = THREE.MathUtils.smoothstep(openingTime, arrival, arrival + warmup);
+      filament.setX(i, heat);
+      bulbColor.lerpColors(unlitGlass, ember, heat).lerp(tint, heat * heat);
+      bulbs.setColorAt(i, bulbColor);
+    });
+    bulbs.instanceColor.needsUpdate = true;
+    filament.needsUpdate = true;
+    for (const {light, index} of reflectedLights) light.intensity = .24 * filament.getX(index);
+
+    const starHeat = THREE.MathUtils.smoothstep(openingTime, strandEnd, openingDuration);
+    starMaterial.color.lerpColors(brass, litGold, starHeat);
+    starMaterial.emissiveIntensity = 1.18 * starHeat;
+    starEdge.material.opacity = .08 + .64 * starHeat;
+    starHalo.material.opacity = starHeat;
+    starHalo.scale.setScalar(2.3 + 1.15 * starHeat);
+    starLight.intensity = .55 * starHeat;
   }
   lightTree();
 
