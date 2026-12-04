@@ -5,6 +5,9 @@ const forest = document.querySelector('#forest');
 const snowButton = document.querySelector('#snow-toggle');
 const resetButton = document.querySelector('#reset-view');
 const replayButton = document.querySelector('#replay-opening');
+const giftAction = document.querySelector('#gift-action');
+const giftDialog = document.querySelector('#gift-card');
+const tapHint = document.querySelector('#tap-hint');
 const greeting = document.querySelector('.greeting');
 const recipient = greeting.querySelector('h1 em');
 const headline = greeting.querySelector('.greeting-script');
@@ -403,17 +406,21 @@ function addEvergreen(THREE, scene, openingUniform, positionAlong, crownRadius) 
   const foliage = new THREE.BufferGeometry();
   foliage.setAttribute('position', new THREE.Float32BufferAttribute(needles, 3));
   foliage.setAttribute('color', new THREE.Float32BufferAttribute(needleColors, 3));
-  scene.add(new THREE.Mesh(foliage, fadingMaterial(new THREE.MeshLambertMaterial({vertexColors: true, side: THREE.DoubleSide}))));
-  return {hooks, foliage};
+  const foliageMesh = new THREE.Mesh(foliage, fadingMaterial(new THREE.MeshLambertMaterial({vertexColors: true, side: THREE.DoubleSide})));
+  scene.add(foliageMesh);
+  return {hooks, foliage, foliageMesh};
 }
 
+const globeSwing = .16;
 function clearNeedlesAroundLights(THREE, foliage, lights) {
   const levels = new Map();
   const levelsPerUnit = 4;
-  for (const {position, scale} of lights) {
-    const clearance = Math.min(.014, .006 + scale.x * .04);
-    const radius = scale.x + clearance;
-    const height = scale.y + clearance;
+  for (const {ornament, hook} of lights) {
+    const {position, scale} = ornament.children[0];
+    // Leave room for both the center's swing and the rotating glass shell.
+    const excursion = 2 * position.distanceTo(hook) * Math.sin(globeSwing / 2);
+    const radius = scale.y + excursion + Math.min(.014, .006 + scale.x * .04);
+    const height = radius;
     const lower = Math.floor((position.y - height) * levelsPerUnit);
     const upper = Math.floor((position.y + height) * levelsPerUnit);
     for (let level = lower; level <= upper; level++) {
@@ -1074,7 +1081,7 @@ function createWinterScene(THREE, renderer) {
   crestDust.frustumCulled = false;
   crestDust.renderOrder = 2;
   scene.add(crestDust);
-  const {hooks: branchHooks, foliage} = addEvergreen(THREE, scene, crownUniforms.opening, positionAlong, crownRadius);
+  const {hooks: branchHooks, foliage, foliageMesh} = addEvergreen(THREE, scene, crownUniforms.opening, positionAlong, crownRadius);
 
   const glows = [];
   const thread = [];
@@ -1266,7 +1273,8 @@ function createWinterScene(THREE, renderer) {
     const {start, baseHeight, secondsPerUnit, overlap} = branchReveal;
     const twigArrival = start + Math.max(0, hook.y - baseHeight) * secondsPerUnit + overlap
       + .11 * Math.sin(hook.x * 5.7 + hook.z * 4.3 + hook.y * 1.2);
-    ornaments.push({index: i, ornament, material, capGold, cord, twigArrival,
+    const swingAxis = new THREE.Vector3(position.x, 0, position.z).normalize();
+    ornaments.push({index: i, ornament, material, capGold, cord, hook, swingAxis, twigArrival,
       distance: closestBulb.distance, glow: finish.glow});
     if (i % 5 === 0 || i % 7 === 0) {
       const band = new THREE.Mesh(bandGeometry, capGold);
@@ -1278,7 +1286,7 @@ function createWinterScene(THREE, renderer) {
     }
   }
 
-  clearNeedlesAroundLights(THREE, foliage, ornaments.map(({ornament}) => ornament.children[0]));
+  clearNeedlesAroundLights(THREE, foliage, ornaments);
 
   // The halo is drawn on the front of the globe and is still occluded by closer branches.
   const globeHalos = new THREE.BufferGeometry();
@@ -1571,7 +1579,8 @@ function createWinterScene(THREE, renderer) {
   scene.add(ground);
 
   const wrapColors = [0x76233e, 0x4f2536, 0xc59b7f, 0x93565d, 0x573650];
-  function present(x, z, width, height, depth, rotation, color, ribbonColor) {
+  let surprise;
+  function present(x, z, width, height, depth, rotation, color, ribbonColor, opens = false) {
     const shadow = new THREE.Vector4(x, -z, Math.max(width, depth) * .74, 0);
     giftShadows.push(shadow);
     const gift = new THREE.Group();
@@ -1613,14 +1622,38 @@ function createWinterScene(THREE, renderer) {
       const mesh = new THREE.Mesh(geometry, material);
       mesh.position.y = y;
       gift.add(mesh);
+      return mesh;
     }
     const lidHeight = height * .133;
     const lidBevel = Math.min(.014, lidHeight * .21);
-    box(width, height, depth, height / 2, Math.min(.023, height * .055), wrapping);
-    box(width * 1.031, lidHeight, depth * 1.031, height * .94, lidBevel, wrapping);
-    box(width * .14, height * 1.021, depth * 1.044, height * .505, .006, ribbon);
-    box(width * 1.044, height * 1.017, depth * .16, height * .505, .006, ribbon);
-
+    const lidY = height * .94;
+    const lowerHeight = opens ? lidY - lidHeight / 2 : height * 1.021;
+    const inset = Math.min(.023, height * .055);
+    if (opens) {
+      // The bottom stays hollow when the gift lid lifts.
+      const paperWall = .024;
+      const wallHeight = lidY - lidHeight / 2;
+      const tray = box(width, .044, depth, .022, .007, wrapping);
+      for (const side of [-1, 1]) {
+        const front = box(width, wallHeight, paperWall, wallHeight / 2, .005, wrapping);
+        front.position.z = side * (depth - paperWall) / 2;
+        const flank = box(paperWall, wallHeight, depth - 2 * paperWall, wallHeight / 2, .005, wrapping);
+        flank.position.x = side * (width - paperWall) / 2;
+      }
+      tray.name = 'Gift tray';
+    } else {
+      box(width, height, depth, height / 2, inset, wrapping);
+    }
+    const lid = box(width * 1.031, lidHeight, depth * 1.031, lidY, lidBevel, wrapping);
+    const strapY = opens ? lowerHeight / 2 : height * .505;
+    box(width * .14, lowerHeight, depth * 1.044, strapY, .006, ribbon);
+    box(width * 1.044, opens ? lowerHeight : height * 1.017, depth * .16, strapY, .006, ribbon);
+    const lidParts = [lid];
+    if (opens) {
+      lidParts.push(box(width * .14, lidHeight * 1.07, depth * 1.044, lidY, .004, ribbon),
+        box(width * 1.044, lidHeight * 1.07, depth * .16, lidY, .004, ribbon));
+    }
+    const bowLoops = [];
     const knotY = height * 1.037;
     for (const side of [-1, 1]) {
       const bow = new THREE.CubicBezierCurve3(
@@ -1653,22 +1686,37 @@ function createWinterScene(THREE, renderer) {
       loop.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
       loop.setIndex(indices);
       loop.computeVertexNormals();
-      gift.add(new THREE.Mesh(loop, ribbon));
+      const fold = new THREE.Mesh(loop, ribbon);
+      gift.add(fold);
+      bowLoops.push(fold);
+      lidParts.push(fold);
     }
     const knot = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), ribbon);
     knot.scale.set(width * .051, width * .026, width * .037);
     knot.position.set(0, knotY, .005);
     knot.rotation.z = rotation * .74;
     gift.add(knot);
+    if (opens) {
+      const hinge = new THREE.Group();
+      hinge.name = 'Surprise gift lid';
+      hinge.position.set(0, lidY, -depth * .51);
+      gift.add(hinge);
+      for (const piece of [...lidParts, knot]) {
+        piece.position.sub(hinge.position);
+        hinge.add(piece);
+      }
+      surprise = {gift, hinge, bowLoops, height};
+      gift.name = 'Surprise gift';
+    }
 
     const corners = [];
-    const lidY = height * .94 + lidHeight / 2 + .002;
+    const lidTop = lidY + lidHeight / 2 + .002;
     for (const side of [-1, 1]) {
       for (const end of [-1, 1]) {
         const cornerX = side * (width * .5155 - lidBevel);
         const cornerZ = end * (depth * .5155 - lidBevel);
-        corners.push(cornerX, lidY, cornerZ, cornerX * .73, lidY, cornerZ,
-          cornerX, lidY, cornerZ, cornerX, lidY, cornerZ * .70);
+        corners.push(cornerX, lidTop, cornerZ, cornerX * .73, lidTop, cornerZ,
+          cornerX, lidTop, cornerZ, cornerX, lidTop, cornerZ * .70);
       }
     }
     const cornerGeometry = new THREE.BufferGeometry();
@@ -1682,7 +1730,7 @@ function createWinterScene(THREE, renderer) {
     scene.add(gift);
   }
   present(-1.26, 1.19, .83, .51, .60, -.23, wrapColors[0], 0xf1be7c);
-  present(-.65, 1.84, .51, .32, .48, .29, wrapColors[2], 0x702541);
+  present(-.65, 1.84, .51, .32, .48, .29, wrapColors[2], 0x702541, true);
   present(.89, 1.58, .98, .63, .72, .22, wrapColors[1], 0xe9b371);
   present(1.58, .93, .51, .36, .48, -.42, wrapColors[3], 0xf0cf9d);
   present(.07, .77, .71, .50, .61, -.31, wrapColors[4], 0xe8c295);
@@ -1942,6 +1990,288 @@ function createWinterScene(THREE, renderer) {
     }
   }
 
+  const raycaster = new THREE.Raycaster();
+  const screenPoint = new THREE.Vector2();
+  const projected = new THREE.Vector3();
+  const worldPoint = new THREE.Vector3();
+  const pivot = new THREE.Vector3();
+  const glowPositions = globeHalos.getAttribute('position');
+  const sockets = new Map(ornaments.map(entry => [entry.ornament.children[0], entry]));
+  const giftTargets = new Set(gifts.map(entry => entry.gift));
+  const tapTargets = [...sockets.keys(), ...giftTargets];
+  const activeLights = new Set();
+  const touchLight = new THREE.PointLight(0xffc38c, 0, 1.30);
+  scene.add(touchLight);
+  let latestLight;
+
+  const paper = document.createElement('canvas');
+  paper.width = 300;
+  paper.height = 384;
+  const paperContext = paper.getContext('2d');
+  const paperMap = new THREE.CanvasTexture(paper);
+  paperMap.colorSpace = THREE.SRGBColorSpace;
+  function paintLetter() {
+    const tint = paperContext.createLinearGradient(0, 0, 300, 384);
+    tint.addColorStop(0, '#fff2dc');
+    tint.addColorStop(1, '#e8ca9c');
+    paperContext.fillStyle = tint;
+    paperContext.fillRect(0, 0, 300, 384);
+    paperContext.strokeStyle = '#ae7c49';
+    paperContext.lineWidth = 2;
+    paperContext.strokeRect(15, 15, 270, 354);
+    paperContext.textAlign = 'center';
+    paperContext.fillStyle = '#633f34';
+    paperContext.font = '52px Explora, cursive';
+    paperContext.fillText('Merry', 150, 134);
+    paperContext.fillText('Christmas', 150, 183);
+    paperContext.font = '32px "Kaiti TC", serif';
+    paperContext.fillText('陳菓', 150, 251);
+    paperContext.beginPath();
+    paperContext.moveTo(118, 290);
+    paperContext.lineTo(182, 290);
+    paperContext.stroke();
+    paperMap.needsUpdate = true;
+  }
+  paintLetter();
+  document.fonts.ready.then(paintLetter);
+  const letterMesh = new THREE.Mesh(new THREE.PlaneGeometry(.77, .98), new THREE.MeshBasicMaterial({
+    map: paperMap, transparent: true, depthWrite: false, toneMapped: false,
+  }));
+  letterMesh.name = 'Floating Christmas card';
+  letterMesh.renderOrder = 6;
+  letterMesh.visible = false;
+  scene.add(letterMesh);
+
+  const giftSparkMap = gradientTexture(32, [[0, '#fff9dd'], [.22, '#ffdda3bb'], [1, '#ffcb7800']]);
+  const giftMarker = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: giftSparkMap, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    color: 0xffd89e, opacity: 0, toneMapped: false,
+  }));
+  giftMarker.name = 'Gift ribbon glint';
+  giftMarker.position.copy(surprise.gift.position);
+  giftMarker.position.y += surprise.height + .045;
+  giftMarker.position.z += .19;
+  giftMarker.scale.setScalar(.23);
+  giftMarker.visible = false;
+  scene.add(giftMarker);
+
+  const dustPositions = new THREE.BufferAttribute(new Float32Array(19 * 3), 3);
+  dustPositions.setUsage(THREE.DynamicDrawUsage);
+  const dustGeometry = new THREE.BufferGeometry();
+  dustGeometry.setAttribute('position', dustPositions);
+  const letterDust = new THREE.Points(dustGeometry, new THREE.PointsMaterial({
+    size: .056, map: giftSparkMap, color: 0xffdfa7, transparent: true, depthWrite: false,
+    blending: THREE.AdditiveBlending, opacity: 0, toneMapped: false,
+  }));
+  letterDust.name = 'Gift stardust';
+  letterDust.frustumCulled = false;
+  letterDust.visible = false;
+  scene.add(letterDust);
+  const footDirection = new THREE.Vector3(surprise.gift.position.x, 0, surprise.gift.position.z).normalize();
+  const towardViewer = new THREE.Vector3();
+  const cardTurn = new THREE.Quaternion();
+  const cardAxis = new THREE.Vector3(0, 1, 0);
+  let sceneReady = false;
+  let hintTime = 0;
+  let giftOpen = false;
+  let reading = false;
+  let letterPresented = false;
+  let giftRise = 0;
+  let readProgress = 0;
+  let returnFocus = canvas;
+
+  function setHint(message, duration) {
+    tapHint.textContent = message;
+    tapHint.hidden = !message;
+    hintTime = duration;
+  }
+
+  function poseGlobe(entry, angle, pulse) {
+    const {ornament, hook, swingAxis, material, glow, index} = entry;
+    // Rotate about the fixed branch hook, including the hanger and glass.
+    ornament.quaternion.setFromAxisAngle(swingAxis, angle);
+    ornament.position.copy(hook).sub(pivot.copy(hook).applyQuaternion(ornament.quaternion));
+    material.emissiveIntensity = glow * (1 + .59 * pulse);
+    ornament.children[0].getWorldPosition(worldPoint);
+    glowPositions.setXYZ(index, worldPoint.x, worldPoint.y, worldPoint.z);
+    glowLevels.setX(index, 1 + .44 * pulse);
+    glowLevels.needsUpdate = glowPositions.needsUpdate = true;
+  }
+
+  function ringLight(entry) {
+    entry.tapAge = 0;
+    latestLight = entry;
+    activeLights.add(entry);
+    needsRender = true;
+  }
+
+  function startGift(source) {
+    returnFocus = source;
+    giftOpen = true;
+    reading = false;
+    giftAction.textContent = 'Read the floating card';
+    setHint('Tap the floating card', 0);
+    needsRender = true;
+  }
+
+  function takeLetter(source) {
+    returnFocus = source;
+    reading = true;
+    letterPresented = false;
+    setHint('', 0);
+    needsRender = true;
+  }
+
+  function returnLetter() {
+    giftOpen = reading = false;
+    giftAction.textContent = 'Open the gift';
+    setHint('', 0);
+    needsRender = true;
+  }
+
+  giftAction.addEventListener('click', () => {
+    if (giftOpen) takeLetter(giftAction);
+    else startGift(giftAction);
+  });
+  giftDialog.addEventListener('close', () => {
+    returnLetter();
+    returnFocus.focus({preventScroll: true});
+  });
+
+  function updateInteractions(delta) {
+    const ready = openingTime >= openingDuration;
+    let changed = ready !== sceneReady;
+    if (changed) {
+      sceneReady = ready;
+      giftAction.hidden = !ready;
+      if (ready) setHint('Tap a light or the gift', 4.5);
+    }
+    if (!ready) return changed;
+    if (hintTime > 0) {
+      hintTime = Math.max(0, hintTime - delta);
+      if (!hintTime) tapHint.hidden = true;
+    }
+
+    for (const entry of activeLights) {
+      entry.tapAge += delta;
+      const age = clamp(entry.tapAge / 1.55, 0, 1);
+      const sway = motion.matches ? 0 : globeSwing * Math.sin(4 * Math.PI * age) * (1 - age) ** 2;
+      const pulse = smoothstep(age, 0, .09) * (1 - smoothstep(age, .20, 1));
+      poseGlobe(entry, sway, pulse);
+      if (entry === latestLight) {
+        touchLight.position.copy(worldPoint);
+        touchLight.intensity = .78 * pulse;
+      }
+      if (age === 1) activeLights.delete(entry);
+      changed = true;
+    }
+
+    const oldRise = giftRise;
+    const oldRead = readProgress;
+    const openingCard = reading && giftRise >= .88;
+    giftRise = motion.matches ? Number(giftOpen) : clamp(giftRise + (giftOpen ? delta : -delta) / .82, 0, 1);
+    readProgress = motion.matches ? Number(reading) : clamp(readProgress + (openingCard ? delta : -delta) / .37, 0, 1);
+    if (reading && readProgress === 1 && !letterPresented) {
+      letterPresented = true;
+      giftDialog.showModal();
+    }
+    return changed || oldRise !== giftRise || oldRead !== readProgress;
+  }
+
+  function poseGift() {
+    const loosen = smoothstep(giftRise, 0, .36);
+    const lifted = smoothstep(giftRise, .17, 1);
+    const unfolded = smoothstep(readProgress, 0, 1);
+    surprise.hinge.rotation.x = -1.92 * smoothstep(giftRise, .10, .83);
+    surprise.bowLoops[0].position.x = -.07 * loosen;
+    surprise.bowLoops[1].position.x = .085 * loosen;
+    giftMarker.visible = sceneReady && giftRise === 0 && !giftOpen;
+    giftMarker.material.opacity = .14 + .43 * Math.pow(.5 + .5 * Math.sin(time * 2.2 - 1.2), 7);
+
+    letterMesh.visible = letterDust.visible = lifted > 0;
+    if (!letterMesh.visible) return;
+    const hover = motion.matches ? 0 : .047 * Math.sin(time * 1.9) * lifted;
+    letterMesh.position.copy(surprise.gift.position).addScaledVector(footDirection, 1.28 * lifted);
+    letterMesh.position.y += surprise.height + 1.24 * lifted + hover;
+    towardViewer.subVectors(camera.position, letterMesh.position).normalize();
+    letterMesh.position.addScaledVector(towardViewer, 2.25 * unfolded);
+    letterMesh.quaternion.copy(camera.quaternion);
+    cardTurn.setFromAxisAngle(cardAxis, .57 * (1 - unfolded));
+    letterMesh.quaternion.multiply(cardTurn);
+    letterMesh.scale.setScalar(lerp(.48, 1.0, lifted) * (1 + .78 * unfolded));
+    letterMesh.material.opacity = smoothstep(lifted, 0, .42) * (1 - smoothstep(unfolded, .80, 1));
+    letterDust.material.opacity = .48 * Math.sin(lifted * Math.PI * .78) * (1 - unfolded);
+    for (let i = 0; i < dustPositions.count; i++) {
+      const angle = i * 2.39996 + time * .68;
+      const radius = .13 + .38 * (i % 7) / 6;
+      dustPositions.setXYZ(i, letterMesh.position.x + Math.cos(angle) * radius,
+        letterMesh.position.y - .47 + .88 * i / dustPositions.count,
+        letterMesh.position.z + Math.sin(angle) * radius);
+    }
+    dustPositions.needsUpdate = true;
+  }
+
+  function blockedByNeedles(distance) {
+    const needles = raycaster.intersectObject(foliageMesh, false)[0];
+    return needles && needles.distance < distance - .012;
+  }
+
+  function lightNear(x, y, maxPixels) {
+    const candidates = [];
+    for (const [mesh, entry] of sockets) {
+      mesh.getWorldPosition(projected).project(camera);
+      if (Math.abs(projected.x) >= 1 || Math.abs(projected.y) >= 1 || Math.abs(projected.z) >= 1) continue;
+      const screenDistance = Math.hypot((projected.x - x) * viewportWidth, (projected.y - y) * viewportHeight) / 2;
+      if (screenDistance <= maxPixels) candidates.push({mesh, entry, screenDistance, x: projected.x, y: projected.y});
+    }
+    candidates.sort((first, second) => first.screenDistance - second.screenDistance);
+    for (const target of candidates.slice(0, 5)) {
+      raycaster.setFromCamera(screenPoint.set(target.x, target.y), camera);
+      const hit = raycaster.intersectObject(target.mesh, false)[0];
+      if (hit && !blockedByNeedles(hit.distance)) {
+        ringLight(target.entry);
+        return;
+      }
+    }
+  }
+
+  function tapScene(clientX, clientY, touch) {
+    if (!sceneReady || reading) return;
+    const bounds = canvas.getBoundingClientRect();
+    const x = 2 * (clientX - bounds.left) / bounds.width - 1;
+    const y = 1 - 2 * (clientY - bounds.top) / bounds.height;
+    raycaster.setFromCamera(screenPoint.set(x, y), camera);
+    if (giftOpen && giftRise >= .75 && raycaster.intersectObject(letterMesh, false).length) {
+      takeLetter(canvas);
+      return;
+    }
+    const hit = raycaster.intersectObjects(tapTargets, true).find(entry => entry.object.isMesh);
+    if (hit && !blockedByNeedles(hit.distance)) {
+      const light = sockets.get(hit.object);
+      if (light) {
+        ringLight(light);
+        return;
+      }
+      let group = hit.object;
+      while (group && !giftTargets.has(group)) group = group.parent;
+      if (group === surprise.gift) {
+        if (giftOpen) returnLetter();
+        else startGift(canvas);
+      }
+      if (group) return;
+    }
+    const giftDistance = projected.copy(giftMarker.position).project(camera);
+    if (!giftOpen && Math.abs(giftDistance.z) < 1
+      && Math.hypot((giftDistance.x - x) * viewportWidth, (giftDistance.y - y) * viewportHeight) < 36) {
+      raycaster.setFromCamera(screenPoint.set(giftDistance.x, giftDistance.y), camera);
+      if (!blockedByNeedles(camera.position.distanceTo(giftMarker.position))) {
+        startGift(canvas);
+        return;
+      }
+    }
+    lightNear(x, y, touch ? 17 : 7);
+  }
+
   lightTree();
   wind.update(openingTime);
   card.classList.add('dream-sequence');
@@ -2040,24 +2370,40 @@ function createWinterScene(THREE, renderer) {
 
   canvas.addEventListener('pointerdown', event => {
     if (event.pointerType === 'mouse' && event.button !== 0) return;
-    pointers.set(event.pointerId, {x: event.clientX, y: event.clientY});
-    canvas.setPointerCapture(event.pointerId);
+    const {pointerId, clientX, clientY} = event;
+    const multiple = pointers.size > 0;
+    for (const pointer of pointers.values()) pointer.dragging = true;
+    pointers.set(pointerId, {x: clientX, y: clientY, startX: clientX, startY: clientY, dragging: multiple});
+    canvas.setPointerCapture(pointerId);
   });
   canvas.addEventListener('pointermove', event => {
-    const before = pointers.get(event.pointerId);
-    if (!before) return;
-    const after = {x: event.clientX, y: event.clientY};
-    pointers.set(event.pointerId, after);
+    const pointer = pointers.get(event.pointerId);
+    if (!pointer) return;
+    const {clientX, clientY} = event;
     if (pointers.size === 1) {
-      orbit(after.x - before.x, after.y - before.y);
+      const limit = event.pointerType === 'touch' ? 9 : 5;
+      if (!pointer.dragging && Math.hypot(clientX - pointer.startX, clientY - pointer.startY) <= limit) return;
+      orbit(clientX - pointer.x, clientY - pointer.y);
+      pointer.dragging = true;
     } else if (pointers.size === 2) {
       const other = [...pointers.entries()].find(([id]) => id !== event.pointerId)[1];
-      const previousDistance = Math.hypot(before.x - other.x, before.y - other.y);
-      const nextDistance = Math.hypot(after.x - other.x, after.y - other.y);
+      const previousDistance = Math.hypot(pointer.x - other.x, pointer.y - other.y);
+      const nextDistance = Math.hypot(clientX - other.x, clientY - other.y);
       if (previousDistance > 0 && nextDistance > 0) zoom(Math.log(previousDistance / nextDistance));
     }
+    pointer.x = clientX;
+    pointer.y = clientY;
   });
-  for (const name of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+  canvas.addEventListener('pointerup', event => {
+    const pointer = pointers.get(event.pointerId);
+    pointers.delete(event.pointerId);
+    const touch = event.pointerType === 'touch';
+    if (pointer && !pointer.dragging
+      && Math.hypot(event.clientX - pointer.startX, event.clientY - pointer.startY) <= (touch ? 9 : 5)) {
+      tapScene(event.clientX, event.clientY, touch);
+    }
+  });
+  for (const name of ['pointercancel', 'lostpointercapture']) {
     canvas.addEventListener(name, event => pointers.delete(event.pointerId));
   }
   canvas.addEventListener('wheel', event => {
@@ -2075,6 +2421,8 @@ function createWinterScene(THREE, renderer) {
       case '+': case '=': zoom(-.12); break;
       case '-': case '_': zoom(.12); break;
       case 'Home': reset(); break;
+      case 'Enter': if (sceneReady && !reading) lightNear(0, 0, viewportWidth); break;
+      case 'Escape': if (giftOpen) returnLetter(); break;
       default: return;
     }
     event.preventDefault();
@@ -2094,6 +2442,13 @@ function createWinterScene(THREE, renderer) {
     last = undefined;
     time = 0;
     paused = false;
+    for (const entry of activeLights) poseGlobe(entry, 0, 0);
+    activeLights.clear();
+    touchLight.intensity = 0;
+    returnLetter();
+    giftRise = readProgress = 0;
+    sceneReady = false;
+    giftAction.hidden = true;
     lightTree();
     wind.update(openingTime);
     updatePause();
@@ -2117,6 +2472,7 @@ function createWinterScene(THREE, renderer) {
       glowUniforms.time.value = time;
       crownUniforms.clock.value = time;
     }
+    const interacting = updateInteractions(delta);
     let moving = false;
     for (const key of ['azimuth', 'polar', 'zoom']) {
       if (Math.abs(goal[key] - view[key]) > .0004) {
@@ -2126,8 +2482,9 @@ function createWinterScene(THREE, renderer) {
         view[key] = goal[key];
       }
     }
-    if (needsRender || moving || !paused) {
+    if (needsRender || moving || interacting || !paused) {
       frameCamera();
+      poseGift();
       renderer.render(scene, camera);
       drawStarDust();
       needsRender = moving;
