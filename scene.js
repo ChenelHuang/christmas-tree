@@ -286,23 +286,76 @@ const winterReveal = `
   }
 `;
 
-function addEvergreen(THREE, scene, openingUniform, positionAlong, crownRadius) {
+// Synchronized charge wave, top-down disassembly, and bottom-up reassembly when clicking the tree star.
+const treeDissolveChunk = `
+  float treeDissolveIrregularity(vec3 point) {
+    return .10 * sin(point.x * 5.7 + point.z * 4.3 + point.y * 1.4);
+  }
+  float treeChargeGlow(vec3 point, float exploreAge) {
+    if (exploreAge < 0.0 || exploreAge > .90) return 0.0;
+    float fromTop = clamp((7.45 - point.y) / 7.35, 0.0, 1.0);
+    float waveAt = fromTop * .28;
+    return smoothstep(waveAt - .05, waveAt + .05, exploreAge)
+      * (1.0 - smoothstep(waveAt + .06, waveAt + .30, exploreAge));
+  }
+  float treeDetachAt(vec3 point) {
+    float fromTop = clamp((7.45 - point.y) / 7.35, 0.0, 1.0);
+    return max(0.0, .26 + fromTop * .56 + treeDissolveIrregularity(point));
+  }
+  float treeReformAt(vec3 point) {
+    float fromBottom = clamp((point.y - .10) / 7.35, 0.0, 1.0);
+    return 2.92 + fromBottom * .52 + treeDissolveIrregularity(point) * .7;
+  }
+  float treePresence(vec3 point, float exploreAge, float reformAge) {
+    if (exploreAge < 0.0) return 1.0;
+    float detachAt = treeDetachAt(point);
+    float gone = smoothstep(detachAt - .02, detachAt + .20, exploreAge);
+    float back = 0.0;
+    if (reformAge >= 0.0) {
+      float reformAt = treeReformAt(point);
+      back = smoothstep(reformAt, reformAt + .30, reformAge);
+    }
+    return clamp(1.0 - gone + back, 0.0, 1.0);
+  }
+  float treeDissolveRim(vec3 point, float exploreAge, float reformAge) {
+    if (exploreAge < 0.0) return 0.0;
+    float detachAt = treeDetachAt(point);
+    float gone = smoothstep(detachAt - .02, detachAt + .20, exploreAge);
+    float back = 0.0;
+    if (reformAge >= 0.0) {
+      float reformAt = treeReformAt(point);
+      back = smoothstep(reformAt, reformAt + .30, reformAge);
+    }
+    return 4.0 * gone * (1.0 - gone) + 3.2 * back * (1.0 - back);
+  }
+`;
+
+function addEvergreen(THREE, scene, openingUniform, dissolveUniforms, positionAlong, crownRadius) {
   // Reuse the previous tree's seed and needle geometry.
   const random = seededRandom(214032);
   function fadingMaterial(material) {
     material.alphaHash = true;
     material.onBeforeCompile = shader => {
       shader.uniforms.evergreenTime = openingUniform;
+      shader.uniforms.exploreAge = dissolveUniforms.explore;
+      shader.uniforms.reformAge = dissolveUniforms.reform;
       shader.vertexShader = 'varying vec3 vEvergreenPoint;\n' + shader.vertexShader.replace(
         '#include <project_vertex>', `
         #include <project_vertex>
         vEvergreenPoint = (modelMatrix * vec4(transformed, 1.0)).xyz;
         `);
-      shader.fragmentShader = winterReveal + '\nuniform float evergreenTime; varying vec3 vEvergreenPoint;\n'
-        + shader.fragmentShader.replace('#include <alphahash_fragment>', `
-          diffuseColor.a *= evergreenAt(vEvergreenPoint, evergreenTime);
-          #include <alphahash_fragment>
-        `);
+      shader.fragmentShader = winterReveal + treeDissolveChunk
+        + '\nuniform float evergreenTime, exploreAge, reformAge; varying vec3 vEvergreenPoint;\n'
+        + shader.fragmentShader
+          .replace('#include <emissivemap_fragment>', `
+            #include <emissivemap_fragment>
+            totalEmissiveRadiance += vec3(.88, .66, .28) * treeChargeGlow(vEvergreenPoint, exploreAge)
+              + vec3(.62, .46, .22) * treeDissolveRim(vEvergreenPoint, exploreAge, reformAge);
+          `)
+          .replace('#include <alphahash_fragment>', `
+            diffuseColor.a *= evergreenAt(vEvergreenPoint, evergreenTime) * treePresence(vEvergreenPoint, exploreAge, reformAge);
+            #include <alphahash_fragment>
+          `);
     };
     return material;
   }
@@ -409,7 +462,7 @@ function addEvergreen(THREE, scene, openingUniform, positionAlong, crownRadius) 
   foliage.setAttribute('color', new THREE.Float32BufferAttribute(needleColors, 3));
   const foliageMesh = new THREE.Mesh(foliage, fadingMaterial(new THREE.MeshLambertMaterial({vertexColors: true, side: THREE.DoubleSide})));
   scene.add(foliageMesh);
-  return {hooks, foliage, foliageMesh};
+  return {hooks, foliage, foliageMesh, bark};
 }
 
 const globeSwing = .16;
@@ -887,118 +940,328 @@ function addWinterBackdrop(THREE, scene, nightLight) {
   return skyUniforms;
 }
 
-function addStarTreeShow(THREE, scene, focalPixels, topper, gift) {
+function addStarTreeShow(THREE, scene, focalPixels, topper, gift, treeSource) {
   const random = seededRandom(36819);
-  const points = [], looks = [];
+  const points = [], homes = [], homeColors = [], burstDirs = [], looks = [];
   const branchRadius = height => .49 * Math.pow(1 - .94 * height, .92);
-  function particle(x, y, z, diameter, kind) {
+  function particle(x, y, z, hx, hy, hz, bx, by, bz, r, g, b, diameter, kind, toGift = 0) {
     points.push(x, y, z);
-    looks.push(diameter, random(), kind);
+    homes.push(hx, hy, hz);
+    burstDirs.push(bx, by, bz);
+    homeColors.push(r, g, b);
+    looks.push(diameter, random(), kind, toGift);
   }
 
-  // A rounded crown, bright garland and faceted tip are all drawn from points.
-  for (let i = 0; i < 5320; i++) {
-    const height = random();
-    const turn = random() * TAU;
+  // Sample particles directly from the actual 3D tree geometry (needles, trunk, lights, baubles, star).
+  const foliagePos = treeSource.foliage.getAttribute('position').array;
+  const foliageCol = treeSource.foliage.getAttribute('color').array;
+  const triangleCount = Math.floor(foliagePos.length / 9);
+  const foliageSamples = 5200;
+  const outerTips = [];
+  for (let i = 0; i < foliageSamples; i++) {
+    const tri = Math.floor(((i + random() * .92) / foliageSamples) * triangleCount) % triangleCount;
+    const base = tri * 9;
+    const u = random() * .45;
+    const v = random() * (1 - u);
+    const w = 1 - u - v;
+    const hx = foliagePos[base] * u + foliagePos[base + 3] * v + foliagePos[base + 6] * w;
+    const hy = foliagePos[base + 1] * u + foliagePos[base + 4] * v + foliagePos[base + 7] * w;
+    const hz = foliagePos[base + 2] * u + foliagePos[base + 5] * v + foliagePos[base + 8] * w;
+    const cr = foliageCol[base] * u + foliageCol[base + 3] * v + foliageCol[base + 6] * w;
+    const cg = foliageCol[base + 1] * u + foliageCol[base + 4] * v + foliageCol[base + 7] * w;
+    const cb = foliageCol[base + 2] * u + foliageCol[base + 5] * v + foliageCol[base + 8] * w;
+    const r = Math.min(1, cr * 1.45 + .14);
+    const g = Math.min(1, cg * 1.65 + .22);
+    const b = Math.min(1, cb * 1.45 + .16);
+    if (i % 35 === 0) outerTips.push([hx, hy, hz, r, g, b]);
+
+    const radialLen = Math.hypot(hx, hz) || 1;
+    const bScale = .16 + .24 * random();
+    const bx = (hx / radialLen) * bScale;
+    const by = (.08 + .22 * random()) * bScale;
+    const bz = (hz / radialLen) * bScale;
+
+    const height = THREE.MathUtils.clamp((hy - .55) / 6.45, 0, 1);
+    const turn = Math.atan2(hz, hx) + (random() - .5) * .65;
     const tier = height * 9 - Math.floor(height * 9);
     const radius = branchRadius(height) * (.45 + .55 * Math.sqrt(random())) * (1 - .16 * tier);
-    const y = -.47 + .84 * height + .018 * Math.sin(turn * 3 + tier * 2) * (1 - height);
-    particle(Math.cos(turn) * radius, y, Math.sin(turn) * radius, .032 + .044 * Math.pow(random(), 2), 0);
+    const ty = -.47 + .84 * height + .018 * Math.sin(turn * 3 + tier * 2) * (1 - height);
+    particle(Math.cos(turn) * radius, ty, Math.sin(turn) * radius,
+      hx, hy, hz, bx, by, bz, r, g, b, .034 + .046 * Math.pow(random(), 2), 0, 0);
   }
-  for (let i = 0; i < 990; i++) {
-    const height = i / 989;
-    const turn = height * TAU * 8.7;
+
+  // Trunk / bark particles directly along the real wooden trunk.
+  for (let i = 0; i < 400; i++) {
+    const height = random();
+    const hy = .06 + height * 6.85;
+    const trunkR = THREE.MathUtils.lerp(.22, .045, height) * (.65 + .35 * random());
+    const angle = random() * TAU;
+    const hx = Math.cos(angle) * trunkR;
+    const hz = Math.sin(angle) * trunkR;
+    const radius = branchRadius(height) * (.18 + .35 * random());
+    const ty = -.47 + .84 * height;
+    particle(Math.cos(angle) * radius, ty, Math.sin(angle) * radius,
+      hx, hy, hz, Math.cos(angle) * .22, .12 * random(), Math.sin(angle) * .22,
+      .62 + .18 * random(), .46 + .16 * random(), .30 + .12 * random(),
+      .032 + .035 * random(), 0, 0);
+  }
+
+  // Fairy lights & spiral garland sampled directly from the real bulbs along the tree.
+  const glowsList = treeSource.glows;
+  const garlandCount = glowsList.length * 4;
+  for (let i = 0; i < garlandCount; i++) {
+    const bulb = glowsList[i % glowsList.length];
+    const hx = bulb.position.x + (random() - .5) * .06;
+    const hy = bulb.position.y + (random() - .5) * .06;
+    const hz = bulb.position.z + (random() - .5) * .06;
+    const radialLen = Math.hypot(hx, hz) || 1;
+    const bx = (hx / radialLen) * (.22 + .24 * random());
+    const by = .10 + .22 * random();
+    const bz = (hz / radialLen) * (.22 + .24 * random());
+    const height = THREE.MathUtils.clamp((hy - .70) / 6.1, 0, 1);
+    const turn = height * TAU * 8.7 + (random() - .5) * .18;
     const radius = branchRadius(height) * (1.03 + .05 * Math.sin(turn * 3));
-    particle(radius * Math.cos(turn), -.456 + .82 * height, radius * Math.sin(turn), .033 + .037 * random(), 1);
+    const toGift = i % 4 === 0 ? 1 : 0;
+    particle(radius * Math.cos(turn), -.456 + .82 * height, radius * Math.sin(turn),
+      hx, hy, hz, bx, by, bz,
+      Math.min(1, bulb.tint.r * 1.1), Math.min(1, bulb.tint.g * 1.05), Math.min(1, bulb.tint.b * .95),
+      .035 + .039 * random(), 1, toGift);
   }
-  for (let i = 0; i < 160; i++) {
-    const height = .08 + .86 * random();
-    const turn = random() * TAU;
-    const radius = branchRadius(height) * .97;
-    particle(radius * Math.cos(turn), -.47 + .84 * height, radius * Math.sin(turn), .064 + .063 * random(), 2);
+
+  // Bauble ornament particles: 20 per ornament with local spherical starburst vectors.
+  for (let i = 0; i < treeSource.ornaments.length; i++) {
+    const entry = treeSource.ornaments[i];
+    const sphere = entry.ornament.children[0];
+    const center = sphere.position;
+    const rSphere = sphere.scale.x;
+    const mat = entry.material;
+    const cr = Math.min(1, mat.color.r * .38 + mat.emissive.r * .86);
+    const cg = Math.min(1, mat.color.g * .38 + mat.emissive.g * .86);
+    const cb = Math.min(1, mat.color.b * .38 + mat.emissive.b * .86);
+    for (let k = 0; k < 20; k++) {
+      // Evenly distributed spherical flower burst per bauble.
+      const phi = Math.acos(1 - 2 * ((k + .5) / 20));
+      const theta = k * 2.39996 + i * 1.13 + (random() - .5) * .28;
+      const dx = Math.sin(phi) * Math.cos(theta);
+      const dy = Math.cos(phi);
+      const dz = Math.sin(phi) * Math.sin(theta);
+      const rad = rSphere * (.42 + .58 * random());
+      const hx = center.x + dx * rad;
+      const hy = center.y + dy * rad;
+      const hz = center.z + dz * rad;
+      const burstSpeed = .58 + .54 * random();
+      const height = THREE.MathUtils.clamp((center.y - .6) / 6.3, .05, .94);
+      const turn = Math.atan2(center.z, center.x) + (random() - .5) * .35;
+      const radius = branchRadius(height) * .97;
+      const toGift = k < 3 && i % 3 === 0 ? 1 : 0;
+      particle(radius * Math.cos(turn), -.47 + .84 * height, radius * Math.sin(turn),
+        hx, hy, hz, dx * burstSpeed, dy * burstSpeed + .08, dz * burstSpeed,
+        cr, cg, cb, .048 + .056 * random(), 2, toGift);
+    }
   }
+
+  // Topper star particles sampled directly on the actual 3D bevelled star geometry.
   const tip = Array.from({length: 10}, (_, i) => {
     const angle = Math.PI / 2 + i * TAU / 10;
     const radius = i % 2 ? .46 : 1;
     return [Math.cos(angle) * radius, Math.sin(angle) * radius];
   });
-  for (let i = 0; i < 380; i++) {
-    const index = i % tip.length;
+  const starCos = Math.cos(topper.rotation.y);
+  const starSin = Math.sin(topper.rotation.y);
+  const starBorder = treeSource.starBorder;
+  for (let i = 0; i < 420; i++) {
+    const index = i % starBorder.length;
     const amount = random();
-    const ray = i % 3 === 0 ? 1 : Math.sqrt(random());
+    const rayFill = i % 3 === 0 ? 1 : Math.sqrt(random());
+    const a = starBorder[index], b = starBorder[(index + 1) % starBorder.length];
+    const lx = (a.x + (b.x - a.x) * amount) * rayFill;
+    const ly = (a.y + (b.y - a.y) * amount) * rayFill;
+    const lz = (random() - .5) * .22 * (1 - .45 * rayFill);
+    const hx = topper.position.x + lx * starCos + lz * starSin;
+    const hy = topper.position.y + ly;
+    const hz = topper.position.z - lx * starSin + lz * starCos;
+    const len = Math.hypot(lx, ly, lz) || 1;
+    const starPop = .45 + .55 * random();
+    const bx = ((lx * starCos + lz * starSin) / len) * starPop;
+    const by = (ly / len) * starPop + .16;
+    const bz = ((-lx * starSin + lz * starCos) / len) * starPop;
+
     const first = tip[index], second = tip[(index + 1) % tip.length];
-    const x = (first[0] + (second[0] - first[0]) * amount) * ray;
-    const y = (first[1] + (second[1] - first[1]) * amount) * ray;
-    particle(x * .159, .436 + y * .071, (random() - .5) * .065, .030 + .040 * random(), 3);
+    const tx = (first[0] + (second[0] - first[0]) * amount) * rayFill;
+    const ty = (first[1] + (second[1] - first[1]) * amount) * rayFill;
+    const toGift = i % 2 === 0 ? 1 : 0;
+    particle(tx * .159, .436 + ty * .071, (random() - .5) * .065,
+      hx, hy, hz, bx, by, bz, 1.0, .86 + .10 * random(), .52 + .24 * random(),
+      .032 + .042 * random(), 3, toGift);
   }
+
+  // Soft outer bokeh orbs also originate from the real tree's outer tips & lights.
   for (let i = 0; i < 128; i++) {
+    const sourceTip = outerTips[i % outerTips.length];
     const turn = random() * TAU;
     const radius = .55 + random() * .24;
+    const radialLen = Math.hypot(sourceTip[0], sourceTip[2]) || 1;
     particle(radius * Math.cos(turn), -.45 + random() * .81, radius * Math.sin(turn),
-      .078 + .158 * random(), 4);
+      sourceTip[0], sourceTip[1], sourceTip[2],
+      (sourceTip[0] / radialLen) * .35, .18, (sourceTip[2] / radialLen) * .35,
+      Math.min(1, sourceTip[3] * .5 + .5), Math.min(1, sourceTip[4] * .6 + .35), Math.min(1, sourceTip[5] * .5 + .3),
+      .078 + .158 * random(), 4, i % 3 === 0 ? 1 : 0);
   }
 
   const scatter = new THREE.BufferAttribute(new Float32Array(points.length), 3);
   scatter.setUsage(THREE.DynamicDrawUsage);
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
-  geometry.setAttribute('appearance', new THREE.Float32BufferAttribute(looks, 3));
+  geometry.setAttribute('homePosition', new THREE.Float32BufferAttribute(homes, 3));
+  geometry.setAttribute('homeColor', new THREE.Float32BufferAttribute(homeColors, 3));
+  geometry.setAttribute('burstDir', new THREE.Float32BufferAttribute(burstDirs, 3));
+  geometry.setAttribute('appearance', new THREE.Float32BufferAttribute(looks, 4));
   geometry.setAttribute('scatterPosition', scatter);
 
   const uniforms = {
-    focalPixels, age: {value: 0}, sizeScale: {value: 1},
-    origin: {value: topper.position.clone()}, treeCenter: {value: new THREE.Vector3()},
+    focalPixels, exploreAge: {value: -1}, reformAge: {value: -1}, sizeScale: {value: 1},
+    treeCenter: {value: new THREE.Vector3()},
     treeSize: {value: new THREE.Vector3()}, boxCenter: {value: gift.position.clone()},
+    cursorRayOrigin: {value: new THREE.Vector3()},
+    cursorRayDir: {value: new THREE.Vector3(0, 0, -1)},
+    cursorStrength: {value: 0},
   };
   uniforms.boxCenter.value.y += .30;
   const particles = new THREE.Points(geometry, new THREE.ShaderMaterial({
     uniforms, transparent: true, depthTest: false, depthWrite: false, blending: THREE.AdditiveBlending,
     vertexShader: `
-      uniform float focalPixels, age, sizeScale;
-      uniform vec3 origin, treeCenter, treeSize, boxCenter;
-      attribute vec3 appearance, scatterPosition;
+      uniform float focalPixels, exploreAge, reformAge, sizeScale, cursorStrength;
+      uniform vec3 treeCenter, treeSize, boxCenter, cursorRayOrigin, cursorRayDir;
+      attribute vec3 homePosition, homeColor, burstDir, scatterPosition;
+      attribute vec4 appearance;
       varying vec3 tint;
       varying float strength, sparkle, bokeh;
+      ${treeDissolveChunk}
       void main() {
         float seed = appearance.y;
         float kind = appearance.z;
+        float toGift = appearance.w;
         bokeh = step(3.5, kind);
-        float flight = smoothstep(.015, .72 + seed * .14, age - .13 * seed);
-        float assemble = smoothstep(.54, 1.89, age - .16 * seed);
-        float angle = .23 + .91 * age;
-        float face = atan(cameraPosition.x - treeCenter.x, cameraPosition.z - treeCenter.z);
+        float isBauble = step(1.5, kind) * (1.0 - step(2.5, kind));
         float isTopper = step(2.5, kind) * (1.0 - step(3.5, kind));
-        float turnAngle = mix(angle, face + .45 * sin(age * 1.1), isTopper);
+
+        float detachAt = treeDetachAt(homePosition);
+        float reformAt = treeReformAt(homePosition);
+
+        // Particle awakens right on the solid tree as the charge wave gives way to disassembly.
+        float born = smoothstep(detachAt - .07, detachAt + .05, exploreAge);
+
+        // Stage 1: crisp local flower pop (especially vivid for baubles & star) before drifting into the sea.
+        float popDuration = mix(.34, .44, isBauble);
+        float pop = smoothstep(detachAt, detachAt + popDuration, exploreAge);
+        float popEase = 1.0 - pow(1.0 - pop, 3.0);
+        float popFlash = sin(3.14159 * pop);
+        vec3 poppedHome = homePosition + burstDir * popEase;
+
+        // Stage 2: outward swirling expansion into the 3D explorable starlight sea.
+        float driftStart = detachAt + mix(.02, .16, isBauble);
+        float burst = smoothstep(driftStart, driftStart + 1.08 + seed * .26, exploreAge);
+        float burstEase = 1.0 - pow(1.0 - burst, 2.3);
+
+        vec3 radial = normalize(vec3(homePosition.x, 0.0, homePosition.z) + vec3(.0001, 0.0, .0001));
+        vec3 tangent = vec3(-radial.z, 0.0, radial.x);
+        float liftArc = sin(3.14159 * burst);
+        vec3 swirlOffset = (radial * (.24 + .32 * seed)
+          + tangent * (.46 + .52 * seed)
+          + vec3(0.0, .20 + .40 * seed, 0.0)) * liftArc;
+
+        // Continuous slow cosmic drift while the user explores the disassembled star sea.
+        float seaElapsed = max(0.0, exploreAge - driftStart);
+        float seaSpin = seaElapsed * (.048 + .035 * seed);
+        mat2 seaTurn = mat2(cos(seaSpin), -sin(seaSpin), sin(seaSpin), cos(seaSpin));
+        vec3 rotatedScatter = scatterPosition;
+        rotatedScatter.xz = seaTurn * rotatedScatter.xz;
+        float driftPhase = seed * 62.83 + exploreAge * (.36 + .42 * seed);
+        vec3 floatWave = vec3(
+          sin(driftPhase) * .26,
+          cos(driftPhase * .81 + homePosition.x) * .22,
+          sin(driftPhase * .69 + homePosition.z) * .26
+        ) * burstEase;
+
+        vec3 seaPoint = mix(poppedHome, rotatedScatter, burstEase) + swirlOffset + floatWave;
+
+        // Stage 3 (on second tap): gather smoothly into the luminous rotating particle tree.
+        float gather = reformAge < 0.0 ? 0.0 : smoothstep(.02 + .20 * seed, 1.18 + .14 * seed, reformAge);
+
+        // Gentle cursor/touch wake parting & swirling nearby particles in the starlight sea.
+        vec3 toParticle = seaPoint - cursorRayOrigin;
+        float alongRay = max(0.0, dot(toParticle, cursorRayDir));
+        vec3 closestOnRay = cursorRayOrigin + cursorRayDir * alongRay;
+        vec3 away = seaPoint - closestOnRay;
+        float rayDist = length(away);
+        float wake = cursorStrength * burstEase * (1.0 - gather)
+          * exp(-rayDist * rayDist * .36) * smoothstep(.5, 3.2, alongRay);
+        vec3 pushDir = normalize(away + vec3(.0001));
+        vec3 wakeSwirl = normalize(cross(cursorRayDir, pushDir) + vec3(.0001));
+        seaPoint += (pushDir * 1.15 + wakeSwirl * .58) * wake;
+
+        float spinTime = reformAge < 0.0 ? 0.0 : reformAge;
+        float angle = .23 + .96 * spinTime;
+        float face = atan(cameraPosition.x - treeCenter.x, cameraPosition.z - treeCenter.z);
+        float turnAngle = mix(angle, face + .45 * sin(spinTime * 1.1), isTopper);
         mat2 turn = mat2(cos(turnAngle), -sin(turnAngle), sin(turnAngle), cos(turnAngle));
         vec3 crown = position;
         crown.xz = turn * crown.xz;
         vec3 treePoint = treeCenter + crown * treeSize;
-        vec3 released = mix(origin, scatterPosition, flight);
-        vec3 point = mix(released, treePoint, assemble);
-        float curl = sin(3.14159 * assemble);
-        point.xz += .075 * treeSize.x * curl * vec2(cos(21.0 * seed + age * 3.0), sin(21.0 * seed + age * 3.0));
-        float returnFlight = smoothstep(3.92 + .32 * seed, 5.14, age);
-        float gatherAngle = seed * 31.4 + age * 4.1;
-        vec3 fall = vec3(cos(gatherAngle), .16 + seed * .25, sin(gatherAngle))
-          * (1.0 - returnFlight) * returnFlight * treeSize.x * .33;
-        point = mix(point, boxCenter, returnFlight) + fall;
+
+        vec3 point = mix(seaPoint, treePoint, gather);
+        float curl = sin(3.14159 * gather);
+        point.xz += .075 * treeSize.x * curl * vec2(cos(21.0 * seed + exploreAge * 3.0), sin(21.0 * seed + exploreAge * 3.0));
+
+        // Stage 4: tree particles reassemble back to homePosition; golden stream opens the gift box.
+        float returnFlight = 0.0;
+        if (reformAge >= 0.0) {
+          float treeReturn = smoothstep(2.32 + .20 * seed, reformAt + .10, reformAge);
+          float giftReturn = smoothstep(2.34 + .24 * seed, 3.42, reformAge);
+          returnFlight = mix(treeReturn, giftReturn, toGift);
+          float gatherAngle = seed * 31.4 + reformAge * 4.1;
+          vec3 destination = mix(homePosition, boxCenter, toGift);
+          vec3 returnArc = vec3(cos(gatherAngle), .16 + seed * .25, sin(gatherAngle))
+            * (1.0 - returnFlight) * returnFlight * mix(2.1, treeSize.x * .33, toGift);
+          point = mix(point, destination, returnFlight) + returnArc;
+        }
 
         vec4 eye = viewMatrix * vec4(point, 1.0);
+        float detachPulse = (sin(3.14159 * burst) + .85 * isBauble * popFlash) * (1.0 - gather);
         float size = focalPixels * appearance.x * sizeScale / max(.6, -eye.z);
-        gl_PointSize = clamp(size * mix(.82, 1.3, 1.0 - assemble), 1.15, mix(16.0, 42.0, bokeh));
-        float twinkle = .81 + .19 * sin(43.0 * seed + age * (2.4 + 1.8 * seed));
-        float fade = smoothstep(.035, .29, age) * (1.0 - smoothstep(4.62, 5.16, age));
+        gl_PointSize = clamp(
+          size * mix(.90, 1.28, (1.0 - gather) + .30 * detachPulse) * (1.0 + .28 * wake),
+          1.35, mix(18.0, 42.0, bokeh)
+        );
+
+        float twinkle = .80 + .20 * sin(43.0 * seed + exploreAge * (2.2 + 1.8 * seed));
+        float endFade = 1.0;
+        if (reformAge >= 0.0) {
+          float treeGoneBack = 1.0 - smoothstep(reformAt + .02, reformAt + .26, reformAge);
+          float giftGone = 1.0 - smoothstep(3.12, 3.56, reformAge);
+          endFade = mix(treeGoneBack, giftGone, toGift);
+        }
+        float fade = born * endFade;
+
         float depthGlow = mix(.64, 1.0, smoothstep(0.0, .45, crown.z + .25));
-        float embedded = mix(.65, depthGlow, assemble);
-        strength = fade * embedded * twinkle * mix(.57, 1.0, step(.5, kind));
-        strength *= mix(1.0, .40 * (1.0 - .50 * assemble), bokeh);
-        sparkle = step(.83, seed) * (1.0 - bokeh) * mix(.58, 1.0, step(.5, kind));
+        float embedded = mix(.86, depthGlow, gather);
+        strength = fade * embedded * twinkle * mix(.70, 1.0, step(.5, kind));
+        strength *= (1.0 + .40 * detachPulse + .55 * wake);
+        strength *= mix(1.0, .40 * (1.0 - .45 * gather), bokeh);
+        sparkle = clamp(step(.83, seed) * (1.0 - bokeh) * mix(.58, 1.0, step(.5, kind))
+          + isBauble * popFlash * .95 + wake * .65, 0.0, 1.0);
+
         vec3 pine = mix(vec3(.27, .78, .52), vec3(.72, 1.0, .85), seed);
         vec3 gold = mix(vec3(1.0, .60, .26), vec3(1.0, .94, .70), seed);
         vec3 accents = mix(vec3(1.0, .46, .39), vec3(.87, .93, 1.0), seed);
         vec3 formed = mix(pine, gold, step(.5, kind));
-        formed = mix(formed, accents, step(1.5, kind) * (1.0 - step(2.5, kind)));
-        tint = mix(mix(gold, vec3(.68, .84, 1.0), seed * seed), formed, assemble);
+        formed = mix(formed, accents, isBauble);
+
+        // Keep bauble flowers vividly in their true crimson/gold/cream colors during the burst!
+        vec3 seaTint = mix(homeColor, mix(homeColor, gold, mix(.36, .14, isBauble)), burst * (1.0 - gather));
+        seaTint = mix(seaTint, vec3(1.0, .93, .76), wake * .55 + isBauble * popFlash * .25);
+        vec3 showTint = mix(seaTint, formed, gather);
+        tint = mix(showTint, mix(homeColor, gold, toGift), returnFlight * .65);
         gl_Position = projectionMatrix * eye;
       }
     `,
@@ -1010,7 +1273,7 @@ function addStarTreeShow(THREE, scene, focalPixels, topper, gift) {
         float radius = length(p);
         float core = exp(-mix(4.3, 2.2, bokeh) * radius * radius) * (1.0 - smoothstep(.65, 1.0, radius));
         float rays = exp(-14.0 * min(p.x, p.y)) * (1.0 - smoothstep(.15, 1.0, radius));
-        gl_FragColor = vec4(tint, strength * min(1.0, core + .43 * sparkle * rays));
+        gl_FragColor = vec4(tint, strength * min(1.0, core + .48 * sparkle * rays));
       }
     `,
   }));
@@ -1050,8 +1313,9 @@ function addStarTreeShow(THREE, scene, focalPixels, topper, gift) {
 
   const ray = new THREE.Vector3();
   const focus = new THREE.Vector3();
-  function launch(camera, distance) {
-    const spread = seededRandom(55018);
+  const cursorTargetDir = new THREE.Vector3(0, 0, -1);
+
+  function frameShowcase(camera, distance) {
     const depth = distance * .72;
     const height = 2 * depth * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
     const width = Math.min(height * camera.aspect * .87, height * .79);
@@ -1059,38 +1323,82 @@ function addStarTreeShow(THREE, scene, focalPixels, topper, gift) {
     uniforms.treeCenter.value.copy(camera.position).addScaledVector(ray, depth);
     uniforms.treeSize.value.set(width, height * .83, width * .74);
     uniforms.sizeScale.value = distance / 17.5;
+  }
+
+  function launch(camera, distance) {
+    const spread = seededRandom(55018);
+    frameShowcase(camera, distance);
     focus.copy(topper.position).project(camera);
     veilUniforms.focus.value.set(focus.x, focus.y);
     veilUniforms.aspect.value = camera.aspect;
+    uniforms.cursorStrength.value = 0;
 
-    // Seed destinations throughout the current view, at several depths.
+    // Explode each particle radially outward from its real position on the tree into a balanced 3D star sea.
+    const scale = THREE.MathUtils.clamp(distance / 15.5, .78, 1.42);
     for (let i = 0; i < scatter.count; i++) {
-      const x = (spread() - .5) * 2.22;
-      const y = (spread() - .5) * 2.22;
-      const near = i % 3 / 2;
-      let destinationDepth = distance * (.31 + .92 * near + spread() * .23);
-      if (looks[i * 3 + 2] === 4) destinationDepth = distance * (.24 + .30 * spread());
-      ray.set(x, y, .45).unproject(camera).sub(camera.position).normalize();
-      if (ray.y < 0) destinationDepth = Math.min(destinationDepth, (camera.position.y - .12) / -ray.y);
-      ray.multiplyScalar(destinationDepth).add(camera.position);
-      scatter.setXYZ(i, ray.x, ray.y, ray.z);
+      const hx = homes[i * 3];
+      const hy = homes[i * 3 + 1];
+      const hz = homes[i * 3 + 2];
+      const kind = looks[i * 4 + 2];
+      const radialLen = Math.hypot(hx, hz);
+      const baseAngle = radialLen > .08 ? Math.atan2(hz, hx) : spread() * TAU;
+      const theta = baseAngle + (spread() - .5) * 1.15;
+      if (kind === 3) {
+        const outR = (1.5 + spread() * 3.9) * scale;
+        const outY = Math.max(1.4, hy + (spread() - .36) * 3.2 * scale);
+        scatter.setXYZ(i, hx + Math.cos(theta) * outR, outY, hz + Math.sin(theta) * outR);
+      } else if (kind === 4) {
+        const outR = (3.6 + spread() * 5.6) * scale;
+        const outY = Math.max(.45, hy + (spread() - .35) * 3.6 * scale);
+        scatter.setXYZ(i, hx + Math.cos(theta) * outR, outY, hz + Math.sin(theta) * outR);
+      } else {
+        const lowerBoost = 1.0 + .42 * (1.0 - THREE.MathUtils.clamp(hy / 7.2, 0, 1));
+        const outR = (2.2 + spread() * 4.9) * lowerBoost * scale;
+        const outY = Math.max(.32, hy + (spread() - .36) * 3.1 * scale);
+        scatter.setXYZ(i, hx + Math.cos(theta) * outR, outY, hz + Math.sin(theta) * outR);
+      }
     }
     scatter.needsUpdate = true;
   }
 
-  function display(age) {
-    const active = age >= 0;
+  function updateCursor(camera, ndcX, ndcY, active, delta) {
+    uniforms.cursorRayOrigin.value.copy(camera.position);
+    if (active) {
+      cursorTargetDir.set(ndcX, ndcY, .5).unproject(camera).sub(camera.position).normalize();
+      if (uniforms.cursorStrength.value < .02) {
+        uniforms.cursorRayDir.value.copy(cursorTargetDir);
+      } else {
+        const follow = 1 - Math.exp(-14 * delta);
+        uniforms.cursorRayDir.value.lerp(cursorTargetDir, follow).normalize();
+      }
+    }
+    const targetStrength = active ? 1 : 0;
+    const rate = active ? 10 : 3.5;
+    uniforms.cursorStrength.value = THREE.MathUtils.lerp(
+      uniforms.cursorStrength.value, targetStrength, 1 - Math.exp(-rate * delta)
+    );
+  }
+
+  function display(exploreAge, reformAge) {
+    const active = exploreAge >= 0;
     particles.visible = veil.visible = active;
     if (!active) return 0;
-    uniforms.age.value = age;
-    const shade = .94 * THREE.MathUtils.smoothstep(age, .10, 1.28)
-      * (1 - THREE.MathUtils.smoothstep(age, 3.96, 5.16));
-    veilUniforms.opacity.value = shade;
-    veilUniforms.flash.value = .69 * THREE.MathUtils.smoothstep(age, 0, .11)
-      * (1 - THREE.MathUtils.smoothstep(age, .14, .52));
-    return shade;
+    uniforms.exploreAge.value = exploreAge;
+    uniforms.reformAge.value = reformAge;
+
+    const seaShade = .28 * THREE.MathUtils.smoothstep(exploreAge, .55, 1.45);
+    const reformBoost = reformAge < 0 ? 0
+      : .26 * THREE.MathUtils.smoothstep(reformAge, .10, .95) * (1 - THREE.MathUtils.smoothstep(reformAge, 2.35, 3.35));
+    const exitFade = reformAge < 0 ? 1 : 1 - THREE.MathUtils.smoothstep(reformAge, 2.45, 3.50);
+    veilUniforms.opacity.value = (seaShade + reformBoost) * exitFade;
+    veilUniforms.flash.value = .68 * THREE.MathUtils.smoothstep(exploreAge, 0, .10)
+      * (1 - THREE.MathUtils.smoothstep(exploreAge, .14, .48));
+
+    const greetingOut = THREE.MathUtils.smoothstep(exploreAge, .40, 1.35);
+    const greetingBack = reformAge < 0 ? 1 : 1 - THREE.MathUtils.smoothstep(reformAge, 2.78, 3.68);
+    return greetingOut * greetingBack;
   }
-  return {launch, display};
+  return {launch, prepareReform: frameShowcase, updateCursor, display};
 }
 
 function createWinterScene(THREE, renderer) {
@@ -1288,7 +1596,8 @@ function createWinterScene(THREE, renderer) {
   crestDust.frustumCulled = false;
   crestDust.renderOrder = 2;
   scene.add(crestDust);
-  const {hooks: branchHooks, foliage, foliageMesh} = addEvergreen(THREE, scene, crownUniforms.opening, positionAlong, crownRadius);
+  const treeDissolve = {explore: {value: -1}, reform: {value: -1}};
+  const {hooks: branchHooks, foliage, foliageMesh, bark} = addEvergreen(THREE, scene, crownUniforms.opening, treeDissolve, positionAlong, crownRadius);
 
   const glows = [];
   const thread = [];
@@ -1312,7 +1621,8 @@ function createWinterScene(THREE, renderer) {
 
   const wireGeometry = new THREE.BufferGeometry().setFromPoints(thread);
   const wireMaterial = new THREE.LineBasicMaterial({color: 0x6c5264, transparent: true, opacity: 0});
-  scene.add(new THREE.Line(wireGeometry, wireMaterial));
+  const wireLine = new THREE.Line(wireGeometry, wireMaterial);
+  scene.add(wireLine);
   const ribbonPositions = [], ribbonTangents = [], ribbonSides = [], ribbonDistances = [], ribbonFaces = [];
   let ribbonDistance = 0;
   for (let i = 0; i < thread.length; i++) {
@@ -1338,7 +1648,7 @@ function createWinterScene(THREE, renderer) {
   ribbonGeometry.setAttribute('sideAcross', new THREE.Float32BufferAttribute(ribbonSides, 1));
   ribbonGeometry.setAttribute('wireDistance', new THREE.Float32BufferAttribute(ribbonDistances, 1));
   ribbonGeometry.setIndex(ribbonFaces);
-  const ribbonUniforms = {front: {value: 0}, tail: {value: 0}, viewport: {value: new THREE.Vector2(1, 1)}};
+  const ribbonUniforms = {front: {value: 0}, tail: {value: 0}, exploreAge: treeDissolve.explore, reformAge: treeDissolve.reform, viewport: {value: new THREE.Vector2(1, 1)}};
   const neonRibbon = new THREE.Mesh(ribbonGeometry, new THREE.ShaderMaterial({
     uniforms: ribbonUniforms, transparent: true, depthWrite: false, side: THREE.DoubleSide,
     blending: THREE.AdditiveBlending, toneMapped: false,
@@ -1360,7 +1670,7 @@ function createWinterScene(THREE, renderer) {
       }
     `,
     fragmentShader: `
-      uniform float front, tail;
+      uniform float front, tail, exploreAge, reformAge;
       varying float crossSection, along;
       void main() {
         float behind = front - along;
@@ -1370,7 +1680,25 @@ function createWinterScene(THREE, renderer) {
         float haze = exp(-4.4 * width * width) * (1.0 - smoothstep(.66, 1.0, width));
         float core = exp(-89.0 * width * width);
         vec3 color = mix(vec3(.88, .39, .68), vec3(1.0, .89, .65), core);
-        float alpha = arrival * ((.14 + .55 * tip) * haze + (.22 + .63 * tip) * core) * tail;
+        float presence = 1.0;
+        float surge = 1.0;
+        if (exploreAge >= 0.0) {
+          float yApprox = .74 + 5.98 * along;
+          float fromTop = clamp((7.45 - yApprox) / 7.35, 0.0, 1.0);
+          float waveAt = fromTop * .28;
+          float charge = smoothstep(waveAt - .05, waveAt + .05, exploreAge)
+            * (1.0 - smoothstep(waveAt + .06, waveAt + .30, exploreAge));
+          surge = 1.0 + 1.4 * charge;
+          float detachAt = .26 + fromTop * .56;
+          float gone = smoothstep(detachAt - .02, detachAt + .20, exploreAge);
+          float back = 0.0;
+          if (reformAge >= 0.0) {
+            float reformAt = 2.92 + (1.0 - fromTop) * .52;
+            back = smoothstep(reformAt, reformAt + .30, reformAge);
+          }
+          presence = clamp(1.0 - gone + back, 0.0, 1.0);
+        }
+        float alpha = arrival * ((.14 + .55 * tip) * haze + (.22 + .63 * tip) * core) * tail * presence * surge;
         gl_FragColor = vec4(color, alpha);
       }
     `,
@@ -1696,7 +2024,8 @@ function createWinterScene(THREE, renderer) {
       }
     `,
   });
-  scene.add(new THREE.Points(lightGeometry, glowMaterial));
+  const lightPoints = new THREE.Points(lightGeometry, glowMaterial);
+  scene.add(lightPoints);
 
   const nightLight = {value: 0};
   const skyUniforms = addWinterBackdrop(THREE, scene, nightLight);
@@ -2278,7 +2607,9 @@ function createWinterScene(THREE, renderer) {
   const towardViewer = new THREE.Vector3();
   const cardTurn = new THREE.Quaternion();
   const cardAxis = new THREE.Vector3(0, 1, 0);
-  const starShow = addStarTreeShow(THREE, scene, crownUniforms.focalPixels, star, surprise.gift);
+  const starShow = addStarTreeShow(THREE, scene, crownUniforms.focalPixels, star, surprise.gift, {
+    foliage, glows, ornaments, starBorder: border,
+  });
   const charms = new THREE.Group();
   charms.name = 'Floating star charms';
   charms.visible = false;
@@ -2295,9 +2626,13 @@ function createWinterScene(THREE, renderer) {
   }
   scene.add(charms);
 
-  const stardustOpensGift = 4.66;
-  const starShowEnd = 5.17;
-  let starShowTime = -1;
+  const autoReformAt = 1.45;
+  const stardustOpensGift = 3.16;
+  const reformDuration = 3.90;
+  let starShowPhase = 'idle'; // 'idle' | 'exploring' | 'reforming'
+  let exploreTime = -1;
+  let reformTime = -1;
+  const cursorState = {ndcX: 0, ndcY: 0, idleTime: 99, over: false};
   let starFocus = canvas;
   let sceneReady = false;
   let hintTime = 0;
@@ -2357,25 +2692,120 @@ function createWinterScene(THREE, renderer) {
     needsRender = true;
   }
 
+  function treeChargeAt(y, exploreAge) {
+    if (exploreAge < 0 || exploreAge > .90) return 0;
+    const fromTop = clamp((7.45 - y) / 7.35, 0, 1);
+    const waveAt = fromTop * .28;
+    return smoothstep(exploreAge, waveAt - .05, waveAt + .05)
+      * (1 - smoothstep(exploreAge, waveAt + .06, waveAt + .30));
+  }
+
+  function treePresenceAt(x, y, z, exploreAge, reformAge) {
+    if (exploreAge < 0) return 1;
+    const irregularity = .10 * Math.sin(x * 5.7 + z * 4.3 + y * 1.4);
+    const fromTop = clamp((7.45 - y) / 7.35, 0, 1);
+    const detachAt = Math.max(0, .26 + fromTop * .56 + irregularity);
+    const gone = smoothstep(exploreAge, detachAt - .02, detachAt + .20);
+    let back = 0;
+    if (reformAge >= 0) {
+      const fromBottom = clamp((y - .10) / 7.35, 0, 1);
+      const reformAt = 2.92 + fromBottom * .52 + irregularity * .7;
+      back = smoothstep(reformAge, reformAt, reformAt + .30);
+    }
+    return clamp(1 - gone + back, 0, 1);
+  }
+
+  function applyTreeDissolve(exploreAge, reformAge) {
+    treeDissolve.explore.value = exploreAge;
+    treeDissolve.reform.value = reformAge;
+    const fullyDissolved = exploreAge > 1.18 && (reformAge < 0 || reformAge < 2.78);
+    foliageMesh.visible = bark.visible = !fullyDissolved;
+
+    const goneAvg = exploreAge < 0 ? 0 : smoothstep(exploreAge, .28, 1.05);
+    const backAvg = reformAge < 0 ? 0 : smoothstep(reformAge, 2.92, 3.68);
+    const avgPresence = clamp(1 - goneAvg + backAvg, 0, 1);
+    wireMaterial.opacity = .075 * avgPresence;
+    wireLine.visible = avgPresence > .001;
+    groundLight.value = lerp(.45, 1, avgPresence);
+
+    let anyBulb = false;
+    glows.forEach(({position}, i) => {
+      const p = treePresenceAt(position.x, position.y, position.z, exploreAge, reformAge);
+      const charge = treeChargeAt(position.y, exploreAge);
+      if (p > .001) anyBulb = true;
+      filament.setX(i, p * (1 + .75 * charge));
+      const s = Math.max(.001, p * (1 + .35 * charge));
+      bulbs.setMatrixAt(i, bulbMatrix.makeScale(s, s, s).setPosition(position));
+    });
+    bulbs.visible = lightPoints.visible = anyBulb;
+    bulbs.instanceMatrix.needsUpdate = true;
+    filament.needsUpdate = true;
+    for (const {light, index} of reflectedLights) light.intensity = .22 * filament.getX(index);
+
+    for (const {index, ornament, material, capGold, cord, glow} of ornaments) {
+      const pos = ornament.children[0].position;
+      const p = treePresenceAt(pos.x, pos.y, pos.z, exploreAge, reformAge);
+      const charge = treeChargeAt(pos.y, exploreAge);
+      ornament.visible = p > .001;
+      material.opacity = p;
+      capGold.opacity = p;
+      cord.material.opacity = .59 * p;
+      material.emissiveIntensity = glow * p * (1 + 1.45 * charge);
+      glowLevels.setX(index, p * (1 + .95 * charge));
+    }
+    haloCloud.visible = !fullyDissolved;
+    glowLevels.needsUpdate = true;
+
+    const starGone = exploreAge < 0 ? 0 : smoothstep(exploreAge, .24, .44);
+    const starBack = reformAge < 0 ? 0 : smoothstep(reformAge, 3.38, 3.78);
+    const starPresence = clamp(1 - starGone + starBack, 0, 1);
+    const tapFlash = exploreAge < 0 ? 0 : smoothstep(exploreAge, 0, .08) * (1 - smoothstep(exploreAge, .14, .42));
+    star.visible = starPresence > .001;
+    starMaterial.opacity = starPresence;
+    starMaterial.emissiveIntensity = 1.14 * starPresence + 1.8 * tapFlash;
+    starEdge.material.opacity = .72 * starPresence;
+    starHalo.material.opacity = .93 * Math.min(1, starPresence + .85 * tapFlash);
+    starHalo.scale.setScalar(2.18 + 1.10 * starPresence + 1.75 * tapFlash);
+    starLight.intensity = .55 * starPresence + .85 * tapFlash;
+  }
+
   function beginStarShow(source) {
-    if (!sceneReady || reading || starShowTime >= 0) return;
+    if (!sceneReady || reading || starShowPhase !== 'idle') return;
     if (motion.matches) {
       startGift(source);
       return;
     }
     if (giftOpen) returnLetter();
+    for (const entry of activeLights) poseGlobe(entry, 0, 0);
+    activeLights.clear();
+    touchLight.intensity = 0;
     starFocus = source;
     starShow.launch(camera, camera.position.distanceTo(target));
-    starShowTime = 0;
+    starShowPhase = 'exploring';
+    exploreTime = 0;
+    reformTime = -1;
+    applyTreeDissolve(0, -1);
     starAction.setAttribute('aria-disabled', 'true');
     giftAction.hidden = true;
     setHint('', 0);
     needsRender = true;
   }
 
+  function beginReform(initialOffset = 0) {
+    if (starShowPhase !== 'exploring') return;
+    starShowPhase = 'reforming';
+    reformTime = initialOffset;
+    starShow.prepareReform(camera, camera.position.distanceTo(target));
+    needsRender = true;
+  }
+
   function endStarShow() {
-    starShowTime = -1;
-    starShow.display(-1);
+    starShowPhase = 'idle';
+    exploreTime = -1;
+    reformTime = -1;
+    starShow.display(-1, -1);
+    applyTreeDissolve(-1, -1);
+    if (sceneReady) lightTree();
     card.style.removeProperty('--star-greeting');
     starAction.setAttribute('aria-disabled', 'false');
   }
@@ -2399,16 +2829,36 @@ function createWinterScene(THREE, renderer) {
       if (ready) setHint('Tap the star for a surprise', 5.3);
     }
     if (!ready) return changed;
-    if (starShowTime >= 0) {
-      const previous = starShowTime;
-      starShowTime = motion.matches ? starShowEnd : Math.min(starShowEnd, starShowTime + delta);
-      if (previous < stardustOpensGift && starShowTime >= stardustOpensGift) startGift(starFocus);
-      if (starShowTime >= starShowEnd) {
-        endStarShow();
-        giftAction.hidden = false;
-      } else {
-        const shade = starShow.display(starShowTime);
-        card.style.setProperty('--star-greeting', String(Math.max(0, 1 - 1.10 * shade)));
+    if (starShowPhase !== 'idle') {
+      exploreTime += delta;
+      cursorState.idleTime += delta;
+      if (starShowPhase === 'exploring') {
+        if (motion.matches) {
+          endStarShow();
+          startGift(starFocus);
+          giftAction.hidden = false;
+        } else if (exploreTime >= autoReformAt) {
+          beginReform(exploreTime - autoReformAt);
+          applyTreeDissolve(exploreTime, reformTime);
+          const greetingFade = starShow.display(exploreTime, reformTime);
+          card.style.setProperty('--star-greeting', String(Math.max(0, 1 - greetingFade)));
+        } else {
+          applyTreeDissolve(exploreTime, -1);
+          const greetingFade = starShow.display(exploreTime, -1);
+          card.style.setProperty('--star-greeting', String(Math.max(0, 1 - greetingFade)));
+        }
+      } else if (starShowPhase === 'reforming') {
+        const previous = reformTime;
+        reformTime = motion.matches ? reformDuration : Math.min(reformDuration, reformTime + delta);
+        if (previous < stardustOpensGift && reformTime >= stardustOpensGift) startGift(starFocus);
+        if (reformTime >= reformDuration) {
+          endStarShow();
+          giftAction.hidden = false;
+        } else {
+          applyTreeDissolve(exploreTime, reformTime);
+          const greetingFade = starShow.display(exploreTime, reformTime);
+          card.style.setProperty('--star-greeting', String(Math.max(0, 1 - greetingFade)));
+        }
       }
       changed = true;
     }
@@ -2450,7 +2900,7 @@ function createWinterScene(THREE, renderer) {
     surprise.hinge.rotation.x = -1.92 * smoothstep(giftRise, .10, .83);
     surprise.bowLoops[0].position.x = -.07 * loosen;
     surprise.bowLoops[1].position.x = .085 * loosen;
-    giftMarker.visible = sceneReady && starShowTime < 0 && giftRise === 0 && !giftOpen;
+    giftMarker.visible = sceneReady && starShowPhase === 'idle' && giftRise === 0 && !giftOpen;
     giftMarker.material.opacity = .14 + .43 * Math.pow(.5 + .5 * Math.sin(time * 2.2 - 1.2), 7);
 
     letterMesh.visible = letterDust.visible = charms.visible = lifted > 0;
@@ -2509,7 +2959,7 @@ function createWinterScene(THREE, renderer) {
   }
 
   function tapScene(clientX, clientY, touch) {
-    if (!sceneReady || reading || starShowTime >= 0) return;
+    if (!sceneReady || reading || starShowPhase !== 'idle') return;
     const bounds = canvas.getBoundingClientRect();
     const x = 2 * (clientX - bounds.left) / bounds.width - 1;
     const y = 1 - 2 * (clientY - bounds.top) / bounds.height;
@@ -2654,18 +3104,30 @@ function createWinterScene(THREE, renderer) {
     needsRender = true;
   }
 
+  function trackCursor(clientX, clientY) {
+    if (starShowPhase !== 'exploring' || !viewportWidth || !viewportHeight) return;
+    const bounds = canvas.getBoundingClientRect();
+    cursorState.ndcX = 2 * (clientX - bounds.left) / bounds.width - 1;
+    cursorState.ndcY = 1 - 2 * (clientY - bounds.top) / bounds.height;
+    cursorState.over = true;
+    cursorState.idleTime = 0;
+    needsRender = true;
+  }
+
   canvas.addEventListener('pointerdown', event => {
     if (event.pointerType === 'mouse' && event.button !== 0) return;
     const {pointerId, clientX, clientY} = event;
+    trackCursor(clientX, clientY);
     const multiple = pointers.size > 0;
     for (const pointer of pointers.values()) pointer.dragging = true;
     pointers.set(pointerId, {x: clientX, y: clientY, startX: clientX, startY: clientY, dragging: multiple});
     canvas.setPointerCapture(pointerId);
   });
   canvas.addEventListener('pointermove', event => {
+    const {clientX, clientY} = event;
+    trackCursor(clientX, clientY);
     const pointer = pointers.get(event.pointerId);
     if (!pointer) return;
-    const {clientX, clientY} = event;
     if (pointers.size === 1) {
       const limit = event.pointerType === 'touch' ? 9 : 5;
       if (!pointer.dragging && Math.hypot(clientX - pointer.startX, clientY - pointer.startY) <= limit) return;
@@ -2680,6 +3142,7 @@ function createWinterScene(THREE, renderer) {
     pointer.x = clientX;
     pointer.y = clientY;
   });
+  canvas.addEventListener('pointerleave', () => { cursorState.over = false; });
   canvas.addEventListener('pointerup', event => {
     const pointer = pointers.get(event.pointerId);
     pointers.delete(event.pointerId);
@@ -2707,7 +3170,7 @@ function createWinterScene(THREE, renderer) {
       case '+': case '=': zoom(-.12); break;
       case '-': case '_': zoom(.12); break;
       case 'Home': reset(); break;
-      case 'Enter': if (sceneReady && !reading && starShowTime < 0) lightNear(0, 0, viewportWidth); break;
+      case 'Enter': if (sceneReady && !reading && starShowPhase === 'idle') lightNear(0, 0, viewportWidth); break;
       case 'Escape': if (giftOpen) returnLetter(); break;
       default: return;
     }
@@ -2771,6 +3234,14 @@ function createWinterScene(THREE, renderer) {
     }
     if (needsRender || moving || interacting || !paused) {
       frameCamera();
+      if (starShowPhase !== 'idle') {
+        const cursorActive = starShowPhase === 'exploring' && cursorState.over && cursorState.idleTime < 1.35;
+        starShow.updateCursor(camera, cursorState.ndcX, cursorState.ndcY, cursorActive, delta);
+      } else if (sceneReady && !motion.matches) {
+        const starBreath = .5 + .5 * Math.sin(time * 2.1);
+        starHalo.scale.setScalar(3.28 + .26 * starBreath);
+        starHalo.material.opacity = .85 + .11 * starBreath;
+      }
       poseGift();
       renderer.render(scene, camera);
       drawStarDust();
