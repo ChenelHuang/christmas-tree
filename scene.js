@@ -2801,7 +2801,7 @@ function createWinterScene(THREE, renderer) {
       orbitAngle: spec.angle, hFrac: spec.hFrac, orbitPad: spec.pad,
       floatX: x, floatY: 1.5, floatZ: z,
       tiltX: spec.tiltX, tiltZ: spec.tiltZ, spinSpeed: spec.spin,
-      spinAngle: 0, popAge: -1,
+      spinAngle: 0, popAge: -1, hoverGlow: 0,
       bobPhase: giftIndex * 1.73,
       width, height, depth,
       dropHeight: 3.1 + .55 * (giftIndex % 3),
@@ -3113,6 +3113,7 @@ function createWinterScene(THREE, renderer) {
   orbCtx.fillRect(0, 0, 32, 32);
   const starScreen = new THREE.Vector3();
   const giftOriginVec = new THREE.Vector3();
+  const wishBursts = [];
   let whisperTrail = null;
   let dustDrawn = false;
   function drawStarDust(delta = 0) {
@@ -3122,8 +3123,13 @@ function createWinterScene(THREE, renderer) {
       if (!paused) whisperTrail.age += delta;
       if (whisperTrail.age >= 1.25) whisperTrail = null;
     }
+    for (let i = wishBursts.length - 1; i >= 0; i--) {
+      if (!paused) wishBursts[i].age += delta;
+      if (wishBursts[i].age >= .46) wishBursts.splice(i, 1);
+    }
     const hasWhisperDust = Boolean(whisperTrail && whisperTrail.age >= .10);
-    if (!hasOpeningDust && !hasWhisperDust) {
+    const hasWishBursts = wishBursts.length > 0;
+    if (!hasOpeningDust && !hasWhisperDust && !hasWishBursts) {
       if (dustDrawn) inkCtx.clearRect(0, 0, viewportWidth, viewportHeight);
       dustDrawn = false;
       return;
@@ -3164,6 +3170,41 @@ function createWinterScene(THREE, renderer) {
         const r = (2.55 - dot * .060) * 3.4;
         inkCtx.globalAlpha = fade * (.50 + .46 * (1 - dot / 26));
         inkCtx.drawImage(dustOrb, x - r, y - r, 2 * r, 2 * r);
+      }
+    }
+    if (hasWishBursts) {
+      // Delicate 4-point golden cross-star blooming right where the user double-tapped to launch a wishing meteor.
+      for (const burst of wishBursts) {
+        const p = clamp(burst.age / .44, 0, 1);
+        const fade = smoothstep(p, 0, .16) * (1 - smoothstep(p, .34, 1));
+        if (fade <= .005) continue;
+        const ease = 1 - Math.pow(1 - p, 2.5);
+        const arm = 6 + 22 * ease;
+        const orbR = 9 + 11 * ease;
+        inkCtx.save();
+        inkCtx.translate(burst.x, burst.y);
+        inkCtx.globalAlpha = fade * .92;
+        inkCtx.drawImage(dustOrb, -orbR, -orbR, 2 * orbR, 2 * orbR);
+        inkCtx.strokeStyle = 'rgba(255, 244, 214, .95)';
+        inkCtx.lineCap = 'round';
+        inkCtx.lineWidth = 1.35 * (1 - .35 * p);
+        inkCtx.globalAlpha = fade * .88;
+        inkCtx.beginPath();
+        inkCtx.moveTo(-arm, 0);
+        inkCtx.lineTo(arm, 0);
+        inkCtx.moveTo(0, -arm);
+        inkCtx.lineTo(0, arm);
+        inkCtx.stroke();
+        const diag = arm * .46;
+        inkCtx.lineWidth = .9;
+        inkCtx.globalAlpha = fade * .48;
+        inkCtx.beginPath();
+        inkCtx.moveTo(-diag, -diag);
+        inkCtx.lineTo(diag, diag);
+        inkCtx.moveTo(-diag, diag);
+        inkCtx.lineTo(diag, -diag);
+        inkCtx.stroke();
+        inkCtx.restore();
       }
     }
     inkCtx.globalAlpha = 1;
@@ -3316,6 +3357,9 @@ function createWinterScene(THREE, renderer) {
   let whisperDockAt = 3.55;
   let whisperHideAt = 7.45;
   let pureView = false;
+  let hoveredGiftIndex = -1;
+  let cameraIdleTime = 0;
+  let driftBlend = 0;
   const lastSkyTap = {time: 0, x: 0, y: 0};
   const wishCamRight = new THREE.Vector3();
   const wishCamUp = new THREE.Vector3();
@@ -3686,13 +3730,15 @@ function createWinterScene(THREE, renderer) {
       shadow.z = entry.baseShadowR * (1 + .75 * liftEase);
       shadow.w = 1 - .74 * liftEase;
 
-      // Subtle starlight glint on ribbons and box edges while levitating (undiscovered gifts breathe gently to invite tapping).
+      // Subtle starlight glint on ribbons and box edges while levitating (undiscovered gifts breathe gently; hovered gift warms softly).
       const invitePulse = (!discoveredGifts.has(i) && returnAge < 0)
         ? .13 * (.5 + .5 * Math.sin(exploreAge * 2.2 + entry.bobPhase)) * liftEase
         : 0;
-      ribbon.emissiveIntensity = .26 * liftEase + invitePulse + 1.55 * popGlow;
+      const hoverTarget = (i === hoveredGiftIndex && returnAge < 0) ? 1 : 0;
+      entry.hoverGlow = lerp(entry.hoverGlow, hoverTarget, 1 - Math.exp(-10 * Math.max(step, .016)));
+      ribbon.emissiveIntensity = .26 * liftEase + invitePulse + .46 * entry.hoverGlow * liftEase + 1.55 * popGlow;
       glint.visible = liftEase > .02;
-      glint.material.opacity = Math.min(1, .20 * liftEase + invitePulse * 1.1 + .62 * popGlow);
+      glint.material.opacity = Math.min(1, .20 * liftEase + invitePulse * 1.1 + .30 * entry.hoverGlow * liftEase + .62 * popGlow);
 
       // Update golden buoyancy stardust (rising upward out of the open box mouth when opened!).
       const ringBase = Math.max(entry.width, entry.depth) * .62 * (1 + .58 * popGlow);
@@ -3906,6 +3952,8 @@ function createWinterScene(THREE, renderer) {
     returnTargetAngle = Math.round(carouselAngle / TAU) * TAU;
     finalePending = -1;
     finaleAge = -1;
+    hoveredGiftIndex = -1;
+    canvas.style.cursor = '';
     hideWhisper();
     syncModeButton();
     needsRender = true;
@@ -3918,6 +3966,8 @@ function createWinterScene(THREE, renderer) {
     returnTime = -1;
     finalePending = -1;
     finaleAge = -1;
+    hoveredGiftIndex = -1;
+    canvas.style.cursor = '';
     hideWhisper();
     card.classList.remove('cinema-mode');
     starHalo.position.copy(star.position);
@@ -4118,17 +4168,90 @@ function createWinterScene(THREE, renderer) {
     return false;
   }
 
-  function maybeWishSkyTap(clientX, clientY, ndcX, ndcY) {
+  function maybeWishSkyTap(clientX, clientY, ndcX, ndcY, bounds) {
     if (ndcY <= -.25) return;
     const now = performance.now();
     if (now - lastSkyTap.time < 380 && Math.hypot(clientX - lastSkyTap.x, clientY - lastSkyTap.y) < 36) {
       lastSkyTap.time = 0;
       triggerWishMeteor(ndcX, ndcY);
+      if (!motion.matches && bounds) {
+        wishBursts.push({x: clientX - bounds.left, y: clientY - bounds.top, age: 0});
+      }
     } else {
       lastSkyTap.time = now;
       lastSkyTap.x = clientX;
       lastSkyTap.y = clientY;
     }
+  }
+
+  function pickFloatingGift(ndcX, ndcY, bounds, snapPx) {
+    const giftHit = raycaster.intersectObjects([...giftTargets], true).find(entry => entry.object.isMesh);
+    if (giftHit) {
+      let group = giftHit.object;
+      while (group && !giftTargets.has(group)) group = group.parent;
+      const idx = gifts.findIndex(entry => entry.gift === group);
+      if (idx >= 0) return idx;
+    }
+    if (snapPx <= 0) return -1;
+    // Gentle screen-space magnetism so orbiting gifts are effortless to tap on touchscreens.
+    let bestIdx = -1;
+    let bestScore = Infinity;
+    for (let i = 0; i < gifts.length; i++) {
+      const entry = gifts[i];
+      entry.gift.updateMatrixWorld(true);
+      giftOriginVec.set(0, entry.height * .5, 0).applyMatrix4(entry.gift.matrixWorld);
+      projected.copy(giftOriginVec).project(camera);
+      if (Math.abs(projected.z) >= 1) continue;
+      const pxDist = Math.hypot((projected.x - ndcX) * bounds.width, (projected.y - ndcY) * bounds.height) / 2;
+      if (pxDist <= snapPx) {
+        const camDist = camera.position.distanceTo(giftOriginVec);
+        const score = pxDist + camDist * .45;
+        if (score < bestScore) {
+          bestScore = score;
+          bestIdx = i;
+        }
+      }
+    }
+    return bestIdx;
+  }
+
+  function updateHover(clientX, clientY) {
+    if (!sceneReady || reading || pureView || pointers.size > 0 || !viewportWidth || !viewportHeight) {
+      hoveredGiftIndex = -1;
+      if (canvas.style.cursor) canvas.style.cursor = '';
+      return;
+    }
+    const bounds = canvas.getBoundingClientRect();
+    const x = 2 * (clientX - bounds.left) / bounds.width - 1;
+    const y = 1 - 2 * (clientY - bounds.top) / bounds.height;
+    raycaster.setFromCamera(screenPoint.set(x, y), camera);
+    let interactive = false;
+    let giftIdx = -1;
+
+    if (starShowPhase === 'reforming' && reformTime >= .75) {
+      if (reformTime >= 1.0) {
+        projected.set(0, activeTreeDims.baseY + .936 * activeTreeDims.height, 0).project(camera);
+        const starDist = Math.hypot((projected.x - x) * bounds.width, (projected.y - y) * bounds.height) / 2;
+        if (Math.abs(projected.z) < 1 && starDist < 34) interactive = true;
+      }
+      if (!interactive) {
+        giftIdx = pickFloatingGift(x, y, bounds, 22);
+        if (giftIdx >= 0) interactive = true;
+      }
+    } else if (starShowPhase === 'idle') {
+      projected.copy(star.position).project(camera);
+      const starDist = Math.hypot((projected.x - x) * bounds.width, (projected.y - y) * bounds.height) / 2;
+      if (Math.abs(projected.z) < 1 && starDist < 26) {
+        interactive = true;
+      } else {
+        projected.copy(giftMarker.position).project(camera);
+        const giftDist = Math.hypot((projected.x - x) * bounds.width, (projected.y - y) * bounds.height) / 2;
+        if (Math.abs(projected.z) < 1 && giftDist < 30) interactive = true;
+      }
+    }
+    hoveredGiftIndex = giftIdx;
+    const desired = interactive ? 'pointer' : '';
+    if (canvas.style.cursor !== desired) canvas.style.cursor = desired;
   }
 
   function tapScene(clientX, clientY, touch) {
@@ -4152,28 +4275,23 @@ function createWinterScene(THREE, renderer) {
         }
       }
       if (reformTime >= .75) {
-        const giftHit = raycaster.intersectObjects([...giftTargets], true).find(entry => entry.object.isMesh);
-        if (giftHit) {
-          let group = giftHit.object;
-          while (group && !giftTargets.has(group)) group = group.parent;
-          const idx = gifts.findIndex(entry => entry.gift === group);
-          if (idx >= 0) {
-            const entry = gifts[idx];
-            entry.popAge = 0;
-            discoveredGifts.add(idx);
-            setHint('', 0);
-            entry.gift.updateMatrixWorld(true);
-            giftOriginVec.set(0, entry.height * 1.05, 0).applyMatrix4(entry.gift.matrixWorld);
-            showWhisper(giftWhispers[idx % giftWhispers.length], {index: idx, originWorld: giftOriginVec});
-            if (discoveredGifts.size === gifts.length && !finaleTriggered) {
-              finaleTriggered = true;
-              finalePending = 4.2;
-            }
-            return;
+        const idx = pickFloatingGift(x, y, bounds, touch ? 34 : 22);
+        if (idx >= 0) {
+          const entry = gifts[idx];
+          entry.popAge = 0;
+          discoveredGifts.add(idx);
+          setHint('', 0);
+          entry.gift.updateMatrixWorld(true);
+          giftOriginVec.set(0, entry.height * 1.05, 0).applyMatrix4(entry.gift.matrixWorld);
+          showWhisper(giftWhispers[idx % giftWhispers.length], {index: idx, originWorld: giftOriginVec});
+          if (discoveredGifts.size === gifts.length && !finaleTriggered) {
+            finaleTriggered = true;
+            finalePending = 4.2;
           }
+          return;
         }
       }
-      maybeWishSkyTap(clientX, clientY, x, y);
+      maybeWishSkyTap(clientX, clientY, x, y, bounds);
       return;
     }
 
@@ -4220,7 +4338,7 @@ function createWinterScene(THREE, renderer) {
       }
     }
     if (!lightNear(x, y, touch ? 17 : 7)) {
-      maybeWishSkyTap(clientX, clientY, x, y);
+      maybeWishSkyTap(clientX, clientY, x, y, bounds);
     }
   }
 
@@ -4253,11 +4371,14 @@ function createWinterScene(THREE, renderer) {
 
   function frameCamera() {
     const distance = baseDistance * view.zoom;
-    const horizontal = Math.sin(view.polar) * distance;
+    // Ultra-subtle cinema parallax breath (±1.5° azimuth, ±0.57° polar) while idle; smoothly yields on user input.
+    const az = view.azimuth + .026 * Math.sin(time * .36) * driftBlend;
+    const pol = THREE.MathUtils.clamp(view.polar + .010 * Math.sin(time * .27 + 1.1) * driftBlend, .10, 1.84);
+    const horizontal = Math.sin(pol) * distance;
     camera.position.set(
-      Math.sin(view.azimuth) * horizontal,
-      Math.max(.21, target.y + Math.cos(view.polar) * distance),
-      Math.cos(view.azimuth) * horizontal
+      Math.sin(az) * horizontal,
+      Math.max(.21, target.y + Math.cos(pol) * distance),
+      Math.cos(az) * horizontal
     );
     camera.lookAt(target);
     snowUniforms.focusDistance.value = distance;
@@ -4303,17 +4424,20 @@ function createWinterScene(THREE, renderer) {
   }
 
   function orbit(deltaX, deltaY) {
+    cameraIdleTime = 0;
     goal.azimuth -= deltaX * .008;
     goal.polar = THREE.MathUtils.clamp(goal.polar - deltaY * .007, .10, 1.84);
     needsRender = true;
   }
 
   function zoom(amount) {
+    cameraIdleTime = 0;
     goal.zoom = THREE.MathUtils.clamp(goal.zoom * Math.exp(amount), .59, 1.85);
     needsRender = true;
   }
 
   function reset() {
+    cameraIdleTime = 0;
     // Use the shorter path back to the opening angle, even after several orbits.
     goal.azimuth = view.azimuth + THREE.MathUtils.euclideanModulo(home.azimuth - view.azimuth + Math.PI, TAU) - Math.PI;
     goal.polar = home.polar;
@@ -4333,6 +4457,7 @@ function createWinterScene(THREE, renderer) {
 
   canvas.addEventListener('pointerdown', event => {
     if (event.pointerType === 'mouse' && event.button !== 0) return;
+    cameraIdleTime = 0;
     const {pointerId, clientX, clientY} = event;
     trackCursor(clientX, clientY);
     const multiple = pointers.size > 0;
@@ -4344,10 +4469,15 @@ function createWinterScene(THREE, renderer) {
     const {clientX, clientY} = event;
     trackCursor(clientX, clientY);
     const pointer = pointers.get(event.pointerId);
-    if (!pointer) return;
+    if (!pointer) {
+      if (event.pointerType === 'mouse') updateHover(clientX, clientY);
+      return;
+    }
     if (pointers.size === 1) {
       const limit = event.pointerType === 'touch' ? 9 : 5;
       if (!pointer.dragging && Math.hypot(clientX - pointer.startX, clientY - pointer.startY) <= limit) return;
+      hoveredGiftIndex = -1;
+      if (canvas.style.cursor) canvas.style.cursor = '';
       orbit(clientX - pointer.x, clientY - pointer.y);
       pointer.dragging = true;
     } else if (pointers.size === 2) {
@@ -4359,7 +4489,11 @@ function createWinterScene(THREE, renderer) {
     pointer.x = clientX;
     pointer.y = clientY;
   });
-  canvas.addEventListener('pointerleave', () => { cursorState.over = false; });
+  canvas.addEventListener('pointerleave', () => {
+    cursorState.over = false;
+    hoveredGiftIndex = -1;
+    if (canvas.style.cursor) canvas.style.cursor = '';
+  });
   canvas.addEventListener('pointerup', event => {
     const pointer = pointers.get(event.pointerId);
     pointers.delete(event.pointerId);
@@ -4417,6 +4551,11 @@ function createWinterScene(THREE, renderer) {
     returnLetter();
     giftRise = readProgress = 0;
     sceneReady = false;
+    cameraIdleTime = 0;
+    driftBlend = 0;
+    hoveredGiftIndex = -1;
+    canvas.style.cursor = '';
+    wishBursts.length = 0;
     discoveredGifts.clear();
     finaleTriggered = false;
     finalePending = -1;
@@ -4453,6 +4592,10 @@ function createWinterScene(THREE, renderer) {
       meteorUniforms.time.value = time;
       meteorUniforms.enabled.value = sceneReady && !motion.matches ? 1 : 0;
       wishMeteorUniforms.wishClock.value = time;
+      if (sceneReady && pointers.size === 0) cameraIdleTime += delta;
+      const driftTarget = (!sceneReady || motion.matches || pointers.size > 0)
+        ? 0 : smoothstep(cameraIdleTime, 1.2, 4.0);
+      driftBlend = lerp(driftBlend, driftTarget, 1 - Math.exp(-2.4 * delta));
     }
     const interacting = updateInteractions(delta);
     let moving = false;
