@@ -3,8 +3,14 @@
 const canvas = document.querySelector('#scene');
 const forest = document.querySelector('#forest');
 const snowButton = document.querySelector('#snow-toggle');
+const modeButton = document.querySelector('#mode-toggle');
+const pureButton = document.querySelector('#pure-toggle');
 const resetButton = document.querySelector('#reset-view');
 const replayButton = document.querySelector('#replay-opening');
+const paletteBar = document.querySelector('#palette-bar');
+const paletteDots = paletteBar ? [...paletteBar.querySelectorAll('.palette-dot')] : [];
+const whisperBox = document.querySelector('#gift-whisper');
+const whisperText = document.querySelector('#gift-whisper-text');
 const giftAction = document.querySelector('#gift-action');
 const starAction = document.querySelector('#star-action');
 const giftDialog = document.querySelector('#gift-card');
@@ -304,7 +310,7 @@ const treeDissolveChunk = `
   }
   float treeReformAt(vec3 point) {
     float fromBottom = clamp((point.y - .10) / 7.35, 0.0, 1.0);
-    return 2.92 + fromBottom * .52 + treeDissolveIrregularity(point) * .7;
+    return 1.05 + fromBottom * .55 + treeDissolveIrregularity(point) * .7;
   }
   float treePresence(vec3 point, float exploreAge, float reformAge) {
     if (exploreAge < 0.0) return 1.0;
@@ -940,6 +946,45 @@ function addWinterBackdrop(THREE, scene, nightLight) {
   return skyUniforms;
 }
 
+const PARTICLE_PALETTES = [
+  { // 0: Emerald & Gold (翡翠暖金)
+    coreA: 0x1c7563, coreB: 0x47c99e,
+    tipA: 0xadedd9, tipB: 0xfaefd1,
+    garlandA: 0xffa347, garlandB: 0xfff2bd,
+    starA: 0xffa838, starB: 0xffeb9e,
+    floorA: 0xffbd6b, floorB: 0xffedc2,
+    baubleTint: 0xffdbbd, baubleMix: .18,
+    light: 0xffcf8a, lowLight: 0xffb86c, halo: 0xffc26e,
+  },
+  { // 1: Champagne Rose Gold (香槟玫瑰金)
+    coreA: 0x943b55, coreB: 0xd97d92,
+    tipA: 0xf7c6cc, tipB: 0xfff0df,
+    garlandA: 0xffb88c, garlandB: 0xfff3db,
+    starA: 0xffbe88, starB: 0xfff2d2,
+    floorA: 0xf5b0a8, floorB: 0xffe9d6,
+    baubleTint: 0xffd1d9, baubleMix: .42,
+    light: 0xffc2b0, lowLight: 0xe8948e, halo: 0xffbfa8,
+  },
+  { // 2: Nordic Glacier Blue (北欧冰蓝)
+    coreA: 0x1c5287, coreB: 0x5aa6db,
+    tipA: 0xbae4ff, tipB: 0xf2faff,
+    garlandA: 0x8fd4ff, garlandB: 0xf4fbff,
+    starA: 0xffe4a8, starB: 0xfff8e6,
+    floorA: 0x99d6ff, floorB: 0xeaf6ff,
+    baubleTint: 0xc4e6ff, baubleMix: .48,
+    light: 0xa6d8ff, lowLight: 0x7ab4e8, halo: 0xcce8ff,
+  },
+  { // 3: Candlelight Pure Gold (烛光纯金)
+    coreA: 0x8f5b1d, coreB: 0xdba144,
+    tipA: 0xffe094, tipB: 0xfff8de,
+    garlandA: 0xffb647, garlandB: 0xfff7d4,
+    starA: 0xffc34d, starB: 0xfff6c7,
+    floorA: 0xffc96b, floorB: 0xfff0c2,
+    baubleTint: 0xffe0a3, baubleMix: .52,
+    light: 0xffd17a, lowLight: 0xebb054, halo: 0xffd27a,
+  },
+];
+
 function addStarTreeShow(THREE, scene, focalPixels, topper, gift, treeSource) {
   const random = seededRandom(36819);
   const points = [], homes = [], homeColors = [], burstDirs = [], looks = [];
@@ -1133,18 +1178,54 @@ function addStarTreeShow(THREE, scene, focalPixels, topper, gift, treeSource) {
   geometry.setAttribute('appearance', new THREE.Float32BufferAttribute(looks, 4));
   geometry.setAttribute('scatterPosition', scatter);
 
+  const initialPal = PARTICLE_PALETTES[0];
+  let targetPalette = initialPal;
+  const paletteTargets = {
+    coreA: new THREE.Color(initialPal.coreA),
+    coreB: new THREE.Color(initialPal.coreB),
+    tipA: new THREE.Color(initialPal.tipA),
+    tipB: new THREE.Color(initialPal.tipB),
+    garlandA: new THREE.Color(initialPal.garlandA),
+    garlandB: new THREE.Color(initialPal.garlandB),
+    starA: new THREE.Color(initialPal.starA),
+    starB: new THREE.Color(initialPal.starB),
+    floorA: new THREE.Color(initialPal.floorA),
+    floorB: new THREE.Color(initialPal.floorB),
+    baubleTint: new THREE.Color(initialPal.baubleTint),
+    light: new THREE.Color(initialPal.light),
+    lowLight: new THREE.Color(initialPal.lowLight),
+    halo: new THREE.Color(initialPal.halo),
+  };
+  const paletteCurrent = {
+    light: new THREE.Color(initialPal.light),
+    lowLight: new THREE.Color(initialPal.lowLight),
+    halo: new THREE.Color(initialPal.halo),
+  };
   const uniforms = {
-    focalPixels, exploreAge: {value: -1}, reformAge: {value: -1}, spinAngle: {value: 0},
+    focalPixels, exploreAge: {value: -1}, reformAge: {value: -1}, returnAge: {value: -1}, spinAngle: {value: 0},
     treeBaseY: {value: .15}, treeHeight: {value: 9.0}, treeRadius: {value: 3.2}, sizeScale: {value: 1},
     cursorRayOrigin: {value: new THREE.Vector3()},
     cursorRayDir: {value: new THREE.Vector3(0, 0, -1)},
     cursorStrength: {value: 0},
+    palCoreA: {value: new THREE.Color(initialPal.coreA)},
+    palCoreB: {value: new THREE.Color(initialPal.coreB)},
+    palTipA: {value: new THREE.Color(initialPal.tipA)},
+    palTipB: {value: new THREE.Color(initialPal.tipB)},
+    palGarlandA: {value: new THREE.Color(initialPal.garlandA)},
+    palGarlandB: {value: new THREE.Color(initialPal.garlandB)},
+    palStarA: {value: new THREE.Color(initialPal.starA)},
+    palStarB: {value: new THREE.Color(initialPal.starB)},
+    palFloorA: {value: new THREE.Color(initialPal.floorA)},
+    palFloorB: {value: new THREE.Color(initialPal.floorB)},
+    palBaubleTint: {value: new THREE.Color(initialPal.baubleTint)},
+    palBaubleMix: {value: initialPal.baubleMix},
   };
   const particles = new THREE.Points(geometry, new THREE.ShaderMaterial({
     uniforms, transparent: true, depthTest: false, depthWrite: false, blending: THREE.AdditiveBlending,
     vertexShader: `
-      uniform float focalPixels, exploreAge, reformAge, spinAngle, treeBaseY, treeHeight, treeRadius, sizeScale, cursorStrength;
+      uniform float focalPixels, exploreAge, reformAge, returnAge, spinAngle, treeBaseY, treeHeight, treeRadius, sizeScale, cursorStrength, palBaubleMix;
       uniform vec3 cursorRayOrigin, cursorRayDir;
+      uniform vec3 palCoreA, palCoreB, palTipA, palTipB, palGarlandA, palGarlandB, palStarA, palStarB, palFloorA, palFloorB, palBaubleTint;
       attribute vec3 homePosition, homeColor, burstDir, scatterPosition;
       attribute vec4 appearance;
       varying vec3 tint;
@@ -1197,7 +1278,7 @@ function addStarTreeShow(THREE, scene, focalPixels, topper, gift, treeSource) {
 
         vec3 seaPoint = mix(poppedHome, rotatedScatter, burstEase) + swirlOffset + floatWave;
 
-        // Stage 3: seamlessly gather directly into the 4/5-screen rotating particle Christmas tree.
+        // Stage 3: seamlessly gather directly into the rotating particle Christmas tree.
         float gather = reformAge < 0.0 ? 0.0 : smoothstep(.02 + .20 * seed, 1.24 + .16 * seed, reformAge);
 
         // Gentle cursor/touch wake during the outward swirl.
@@ -1212,7 +1293,7 @@ function addStarTreeShow(THREE, scene, focalPixels, topper, gift, treeSource) {
         vec3 wakeSwirl = normalize(cross(cursorRayDir, pushDir) + vec3(.0001));
         seaPoint += (pushDir * 1.15 + wakeSwirl * .58) * wake;
 
-        // Exact Y-axis rotation locked to the floating gift carousel, scaled directly to 4/5 screen height.
+        // Exact Y-axis rotation locked to the floating gift carousel, scaled directly to viewport height.
         mat2 turn = mat2(cos(spinAngle), -sin(spinAngle), sin(spinAngle), cos(spinAngle));
         vec3 treePoint = vec3(
           position.x * treeRadius,
@@ -1226,9 +1307,24 @@ function addStarTreeShow(THREE, scene, focalPixels, topper, gift, treeSource) {
         float curl = sin(3.14159 * gather);
         point.xz += .48 * curl * vec2(cos(21.0 * seed + exploreAge * 3.0), sin(21.0 * seed + exploreAge * 3.0));
 
+        // Stage 4: graceful reverse flight back onto the solid evergreen tree when toggling back.
+        float backFlight = 0.0;
+        float backFade = 1.0;
+        if (returnAge >= 0.0) {
+          float fromBottom = clamp((homePosition.y - .10) / 7.35, 0.0, 1.0);
+          backFlight = smoothstep(.04 + .18 * seed, 1.16 + .40 * fromBottom, returnAge);
+          float backEase = backFlight * backFlight * (3.0 - 2.0 * backFlight);
+          float backArc = sin(3.14159 * backEase);
+          vec3 backSwirl = (radial * (.30 + .28 * seed) - tangent * (.52 + .42 * seed) + vec3(0.0, .16 * seed, 0.0)) * backArc;
+          point = mix(point, homePosition, backEase) + backSwirl;
+          float reformAt = treeReformAt(homePosition);
+          backFade = 1.0 - smoothstep(reformAt + .02, reformAt + .26, returnAge);
+          backFade *= 1.0 - max(bokeh, isFloor) * smoothstep(.15, .88, returnAge);
+        }
+
         vec4 eye = viewMatrix * vec4(point, 1.0);
         float detachPulse = (sin(3.14159 * burst) + .85 * isBauble * popFlash) * (1.0 - gather);
-        float scaleFactor = mix(1.0, sizeScale, gather);
+        float scaleFactor = mix(1.0, sizeScale, gather * (1.0 - backFlight));
         float size = focalPixels * appearance.x * scaleFactor / max(.6, -eye.z);
         gl_PointSize = clamp(
           size * mix(.92, 1.24, (1.0 - gather) + .26 * detachPulse) * (1.0 + .28 * wake),
@@ -1237,35 +1333,36 @@ function addStarTreeShow(THREE, scene, focalPixels, topper, gift, treeSource) {
 
         float twinkle = .80 + .20 * sin(43.0 * seed + exploreAge * (2.2 + 1.8 * seed));
         float depthGlow = mix(.66, 1.0, smoothstep(-treeRadius * .85, treeRadius * .80, treePoint.z));
-        float embedded = mix(.86, depthGlow, gather);
-        float climbWave = isGarland * pow(.5 + .5 * sin(position.y * 18.0 - exploreAge * 2.5 + seed * 3.0), 4.0) * gather;
-        strength = born * embedded * twinkle * mix(.76, 1.0, step(.5, kind)) * mix(1.0, 1.18, gather);
+        float embedded = mix(.86, depthGlow, gather * (1.0 - backFlight));
+        float climbWave = isGarland * pow(.5 + .5 * sin(position.y * 18.0 - exploreAge * 2.5 + seed * 3.0), 4.0) * gather * (1.0 - backFlight);
+        strength = born * backFade * embedded * twinkle * mix(.76, 1.0, step(.5, kind)) * mix(1.0, 1.18, gather);
         strength *= (1.0 + .38 * detachPulse + .55 * wake + .45 * climbWave);
-        strength *= mix(1.0, .54, isTopper * gather);
+        strength *= mix(1.0, .54, isTopper * gather * (1.0 - backFlight));
         strength *= mix(1.0, .34 * (1.0 - .30 * gather), bokeh);
         strength *= mix(1.0, .62 * (.65 + .35 * sin(exploreAge * 1.4 + seed * 19.0)), isFloor);
         sparkle = clamp(step(.83, seed) * (1.0 - bokeh) * mix(.58, 1.0, step(.5, kind))
           + isBauble * popFlash * .95 + wake * .65 + climbWave * .60 + isTopper * .22 * gather, 0.0, 1.0);
 
-        // Rich volumetric palette: deep emerald inner core transitioning to champagne-frosted branch tips.
+        // Volumetric palette smoothly crossfaded across 4 curated luxury color themes.
         float crownH = clamp((position.y - .03) / .86, 0.0, 1.0);
         float shellR = max(.10, pow(max(0.0, 1.0 - .94 * crownH), .89));
         float radialEdge = clamp(length(position.xz) / shellR, 0.0, 1.0);
-        vec3 deepPine = mix(vec3(.11, .46, .39), vec3(.28, .79, .62), seed);
-        vec3 frostedTip = mix(vec3(.68, .93, .85), vec3(.98, .94, .82), seed * seed);
+        vec3 deepPine = mix(palCoreA, palCoreB, seed);
+        vec3 frostedTip = mix(palTipA, palTipB, seed * seed);
         vec3 pine = mix(deepPine, frostedTip, smoothstep(.42, 1.02, radialEdge));
-        vec3 gold = mix(vec3(1.0, .64, .28), vec3(1.0, .95, .74), seed);
-        gold = mix(gold, vec3(1.0, .97, .88), climbWave * .65);
-        vec3 starGold = mix(vec3(1.0, .66, .22), vec3(1.0, .92, .62), seed);
-        vec3 floorGold = mix(vec3(1.0, .74, .42), vec3(1.0, .93, .76), seed);
+        vec3 gold = mix(palGarlandA, palGarlandB, seed);
+        gold = mix(gold, vec3(1.0, .98, .92), climbWave * .65);
+        vec3 starGold = mix(palStarA, palStarB, seed);
+        vec3 floorGold = mix(palFloorA, palFloorB, seed);
         vec3 formed = mix(pine, gold, step(.5, kind));
-        formed = mix(formed, mix(homeColor, vec3(1.0, .86, .74), .18), isBauble);
+        formed = mix(formed, mix(homeColor, palBaubleTint, palBaubleMix), isBauble);
         formed = mix(formed, starGold, isTopper);
         formed = mix(formed, floorGold, isFloor);
 
         vec3 seaTint = mix(homeColor, mix(homeColor, gold, mix(.34, .12, isBauble)), burst * (1.0 - gather));
         seaTint = mix(seaTint, vec3(1.0, .93, .76), wake * .55 + isBauble * popFlash * .25);
         tint = mix(seaTint, formed, gather);
+        tint = mix(tint, homeColor, backFlight * .82);
         gl_Position = projectionMatrix * eye;
       }
     `,
@@ -1375,7 +1472,46 @@ function addStarTreeShow(THREE, scene, focalPixels, topper, gift, treeSource) {
     );
   }
 
-  function display(exploreAge, reformAge, spinAngle) {
+  function setPalette(index, immediate = false) {
+    targetPalette = PARTICLE_PALETTES[index] || PARTICLE_PALETTES[0];
+    paletteTargets.coreA.setHex(targetPalette.coreA);
+    paletteTargets.coreB.setHex(targetPalette.coreB);
+    paletteTargets.tipA.setHex(targetPalette.tipA);
+    paletteTargets.tipB.setHex(targetPalette.tipB);
+    paletteTargets.garlandA.setHex(targetPalette.garlandA);
+    paletteTargets.garlandB.setHex(targetPalette.garlandB);
+    paletteTargets.starA.setHex(targetPalette.starA);
+    paletteTargets.starB.setHex(targetPalette.starB);
+    paletteTargets.floorA.setHex(targetPalette.floorA);
+    paletteTargets.floorB.setHex(targetPalette.floorB);
+    paletteTargets.baubleTint.setHex(targetPalette.baubleTint);
+    paletteTargets.light.setHex(targetPalette.light);
+    paletteTargets.lowLight.setHex(targetPalette.lowLight);
+    paletteTargets.halo.setHex(targetPalette.halo);
+    if (immediate) updatePalette(10);
+  }
+
+  function updatePalette(delta) {
+    const rate = delta >= 9 ? 1 : 1 - Math.exp(-5.5 * delta);
+    uniforms.palCoreA.value.lerp(paletteTargets.coreA, rate);
+    uniforms.palCoreB.value.lerp(paletteTargets.coreB, rate);
+    uniforms.palTipA.value.lerp(paletteTargets.tipA, rate);
+    uniforms.palTipB.value.lerp(paletteTargets.tipB, rate);
+    uniforms.palGarlandA.value.lerp(paletteTargets.garlandA, rate);
+    uniforms.palGarlandB.value.lerp(paletteTargets.garlandB, rate);
+    uniforms.palStarA.value.lerp(paletteTargets.starA, rate);
+    uniforms.palStarB.value.lerp(paletteTargets.starB, rate);
+    uniforms.palFloorA.value.lerp(paletteTargets.floorA, rate);
+    uniforms.palFloorB.value.lerp(paletteTargets.floorB, rate);
+    uniforms.palBaubleTint.value.lerp(paletteTargets.baubleTint, rate);
+    uniforms.palBaubleMix.value = THREE.MathUtils.lerp(uniforms.palBaubleMix.value, targetPalette.baubleMix, rate);
+    paletteCurrent.light.lerp(paletteTargets.light, rate);
+    paletteCurrent.lowLight.lerp(paletteTargets.lowLight, rate);
+    paletteCurrent.halo.lerp(paletteTargets.halo, rate);
+    return paletteCurrent;
+  }
+
+  function display(exploreAge, reformAge, spinAngle, returnAge = -1) {
     const active = exploreAge >= 0;
     particles.visible = active;
     if (!active) {
@@ -1384,9 +1520,10 @@ function addStarTreeShow(THREE, scene, focalPixels, topper, gift, treeSource) {
       return 0;
     }
     // Enable true 3D depth occlusion once the solid tree has dissolved so foreground gifts glide cleanly in front of particles.
-    particles.material.depthTest = exploreAge > 1.18;
+    particles.material.depthTest = exploreAge > 1.18 && (returnAge < 0 || returnAge < .88);
     uniforms.exploreAge.value = exploreAge;
     uniforms.reformAge.value = reformAge;
+    uniforms.returnAge.value = returnAge;
     uniforms.spinAngle.value = spinAngle;
 
     // Brief warm flash at the star and a light atmospheric dip during burst; clear once particle tree forms.
@@ -1398,10 +1535,12 @@ function addStarTreeShow(THREE, scene, focalPixels, topper, gift, treeSource) {
     veilUniforms.opacity.value = burstShade;
     veilUniforms.flash.value = flash;
 
-    // Fade the greeting text completely out so the 4/5-screen rotating particle tree takes center stage.
-    return THREE.MathUtils.smoothstep(exploreAge, .22, 1.02);
+    // Fade greeting out during particle tree mode, and smoothly restore it when returning to the solid tree.
+    const hideGreeting = THREE.MathUtils.smoothstep(exploreAge, .22, 1.02);
+    const restoreGreeting = returnAge < 0 ? 0 : THREE.MathUtils.smoothstep(returnAge, 1.05, 1.95);
+    return hideGreeting * (1 - restoreGreeting);
   }
-  return {launch, updateCursor, display};
+  return {launch, updateCursor, setPalette, updatePalette, display};
 }
 
 function createWinterScene(THREE, renderer) {
@@ -1696,7 +1835,7 @@ function createWinterScene(THREE, renderer) {
           float gone = smoothstep(detachAt - .02, detachAt + .20, exploreAge);
           float back = 0.0;
           if (reformAge >= 0.0) {
-            float reformAt = 2.92 + (1.0 - fromTop) * .52;
+            float reformAt = 1.05 + (1.0 - fromTop) * .55;
             back = smoothstep(reformAt, reformAt + .30, reformAge);
           }
           presence = clamp(1.0 - gone + back, 0.0, 1.0);
@@ -2088,6 +2227,56 @@ function createWinterScene(THREE, renderer) {
   shootingStar.frustumCulled = false;
   shootingStar.renderOrder = -4;
   scene.add(shootingStar);
+
+  // Interactive double-tap wishing shooting star launched from the exact tapped sky direction.
+  const wishCount = 32;
+  const wishGeo = new THREE.BufferGeometry();
+  wishGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(wishCount * 3), 3));
+  wishGeo.setAttribute('tail', new THREE.Float32BufferAttribute(
+    Array.from({length: wishCount}, (_, i) => i / (wishCount - 1)), 1
+  ));
+  const wishMeteorUniforms = {
+    wishAge: {value: -1},
+    density: skyUniforms.density,
+    wishStart: {value: new THREE.Vector3(0, 60, -180)},
+    wishDir: {value: new THREE.Vector3(1, -.34, 0)},
+  };
+  const wishMeteor = new THREE.Points(wishGeo, new THREE.ShaderMaterial({
+    uniforms: wishMeteorUniforms, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    vertexShader: `
+      uniform float wishAge, density;
+      uniform vec3 wishStart, wishDir;
+      attribute float tail;
+      varying float alpha, head;
+      void main() {
+        float duration = 1.05;
+        float progress = wishAge / duration;
+        float t = progress - tail * .18;
+        float vis = step(0.0, wishAge) * smoothstep(0.0, .06, t) * (1.0 - smoothstep(.78, 1.0, t));
+        vec3 dir = normalize(wishStart + wishDir * (t * 95.0) - vec3(0.0, 11.0 * t * t, 0.0));
+        vec3 world = cameraPosition + dir * 210.0;
+        gl_Position = projectionMatrix * viewMatrix * vec4(world, 1.0);
+        head = pow(1.0 - tail, 2.2);
+        gl_PointSize = density * mix(1.6, 5.8, head);
+        alpha = vis * pow(1.0 - tail, 1.55) * .96;
+      }
+    `,
+    fragmentShader: `
+      varying float alpha, head;
+      void main() {
+        vec2 p = abs(gl_PointCoord * 2.0 - 1.0);
+        float r = length(p);
+        float core = exp(-4.0 * r * r) * (1.0 - smoothstep(.65, 1.0, r));
+        float flare = exp(-14.0 * min(p.x, p.y)) * (1.0 - smoothstep(.18, .95, r)) * head * .55;
+        vec3 color = mix(vec3(.82, .91, 1.0), vec3(1.0, .94, .76), head);
+        gl_FragColor = vec4(color, alpha * min(1.0, core + flare));
+      }
+    `,
+  }));
+  wishMeteor.name = 'Wishing shooting star';
+  wishMeteor.frustumCulled = false;
+  wishMeteor.renderOrder = -3.8;
+  scene.add(wishMeteor);
   const groundLight = {value: 0};
   const gifts = [];
   const giftShadows = [];
@@ -2495,6 +2684,7 @@ function createWinterScene(THREE, renderer) {
       orbitAngle: spec.angle, hFrac: spec.hFrac, orbitPad: spec.pad,
       floatX: x, floatY: 1.5, floatZ: z,
       tiltX: spec.tiltX, tiltZ: spec.tiltZ, spinSpeed: spec.spin,
+      spinAngle: 0, popAge: -1,
       bobPhase: giftIndex * 1.73,
       width, height, depth,
       dropHeight: 3.1 + .55 * (giftIndex % 3),
@@ -2942,12 +3132,31 @@ function createWinterScene(THREE, renderer) {
 
   const autoReformAt = 1.45;
   const particleSpinSpeed = .52;
-  let starShowPhase = 'idle'; // 'idle' | 'exploring' | 'reforming'
+  const returnDuration = 2.15;
+  const giftWhispers = [
+    '大雪可以一直下，我会一直陪着你',
+    '给陳菓的小礼物：愿这个冬夜所有星光都偏向你',
+    '把一整棵圣诞树的暖光，悄悄折进你的掌心',
+    '世间浪漫千万种，不及此刻和你共看一场雪',
+    '愿你岁岁平安，每个冬日都有人替你捂热双手',
+    '今晚的极光很远，但我的心意离你很近',
+    '如果雪花会许愿，大概每一片都写着你的名字',
+  ];
+  let starShowPhase = 'idle'; // 'idle' | 'exploring' | 'reforming' | 'returning'
   let exploreTime = -1;
   let reformTime = -1;
+  let returnTime = -1;
+  let returnStartAngle = 0;
+  let returnTargetAngle = 0;
   let carouselAngle = 0;
   let screenCenterY = .477;
   let activeTreeDims = {baseY: .12, height: 9.0, radius: 3.2};
+  let activePalette = 0;
+  let whisperTime = 0;
+  let pureView = false;
+  const lastSkyTap = {time: 0, x: 0, y: 0};
+  const wishCamRight = new THREE.Vector3();
+  const wishCamUp = new THREE.Vector3();
   const cursorState = {ndcX: 0, ndcY: 0, idleTime: 99, over: false};
   let starFocus = canvas;
   let sceneReady = false;
@@ -2963,6 +3172,74 @@ function createWinterScene(THREE, renderer) {
     tapHint.textContent = message;
     tapHint.hidden = !message;
     hintTime = duration;
+  }
+
+  function showWhisper(message) {
+    if (!whisperBox || !whisperText || pureView) return;
+    whisperText.textContent = message;
+    whisperBox.classList.add('visible');
+    whisperBox.setAttribute('aria-hidden', 'false');
+    whisperTime = 4.4;
+    needsRender = true;
+  }
+
+  function hideWhisper() {
+    if (!whisperBox) return;
+    whisperBox.classList.remove('visible');
+    whisperBox.setAttribute('aria-hidden', 'true');
+    whisperTime = 0;
+  }
+
+  function setPureView(on) {
+    pureView = Boolean(on);
+    card.classList.toggle('pure-view', pureView);
+    if (pureButton) {
+      pureButton.setAttribute('aria-pressed', String(pureView));
+      pureButton.setAttribute('aria-label', pureView ? 'Exit pure view' : 'Pure view');
+      pureButton.title = pureView ? '退出纯享模式' : '纯享壁纸模式';
+    }
+    if (pureView) hideWhisper();
+    needsRender = true;
+  }
+
+  function selectPalette(index, immediate = false) {
+    activePalette = index;
+    starShow.setPalette(index, immediate);
+    for (const dot of paletteDots) {
+      dot.setAttribute('aria-checked', String(Number(dot.dataset.palette) === index));
+    }
+    needsRender = true;
+  }
+
+  function syncModeButton() {
+    if (!modeButton) return;
+    modeButton.hidden = !sceneReady;
+    const inParticle = starShowPhase === 'exploring' || starShowPhase === 'reforming';
+    modeButton.setAttribute('aria-pressed', String(inParticle));
+    modeButton.disabled = starShowPhase === 'exploring'
+      || starShowPhase === 'returning'
+      || (starShowPhase === 'reforming' && reformTime < 1.0);
+    modeButton.setAttribute('aria-label', inParticle ? 'Return to evergreen tree' : 'Transform into particle tree');
+    modeButton.title = inParticle ? '变回实体圣诞树' : '变身旋转粒子圣诞树';
+    if (paletteBar) {
+      const showPal = starShowPhase === 'reforming' && reformTime >= .90;
+      paletteBar.classList.toggle('ready', showPal);
+      paletteBar.setAttribute('aria-hidden', String(!showPal));
+    }
+  }
+
+  function triggerWishMeteor(ndcX, ndcY) {
+    raycaster.setFromCamera(screenPoint.set(ndcX, ndcY), camera);
+    wishMeteorUniforms.wishStart.value.copy(raycaster.ray.direction).multiplyScalar(210);
+    wishCamRight.setFromMatrixColumn(camera.matrixWorld, 0).normalize();
+    wishCamUp.setFromMatrixColumn(camera.matrixWorld, 1).normalize();
+    const side = ndcX > .15 ? -1 : 1;
+    wishMeteorUniforms.wishDir.value
+      .copy(wishCamRight).multiplyScalar(side)
+      .addScaledVector(wishCamUp, -.34)
+      .normalize();
+    wishMeteorUniforms.wishAge.value = 0;
+    needsRender = true;
   }
 
   function poseGlobe(entry, angle, pulse) {
@@ -3008,7 +3285,7 @@ function createWinterScene(THREE, renderer) {
     needsRender = true;
   }
 
-  function updateFloatingGifts(angle, exploreAge, reset = false) {
+  function updateFloatingGifts(angle, exploreAge, returnAge = -1, step = 0, reset = false) {
     carouselAngle = angle;
     giftGroup.rotation.y = angle;
     const c = Math.cos(angle);
@@ -3020,6 +3297,8 @@ function createWinterScene(THREE, renderer) {
       const entry = gifts[i];
       const {gift, ribbon, glint, shadow} = entry;
       if (reset || exploreAge < 0) {
+        entry.spinAngle = 0;
+        entry.popAge = -1;
         gift.position.set(entry.baseX, entry.baseY, entry.baseZ);
         gift.rotation.set(0, entry.baseRotY, 0);
         shadow.x = entry.baseX;
@@ -3032,23 +3311,49 @@ function createWinterScene(THREE, renderer) {
         continue;
       }
 
-      // Staggered organic lift-off as the tree disassembles and coalesces into the rotating particle tree.
+      // Staggered organic lift-off into orbit, and smooth gentle touchdown when returning to the solid tree.
       const liftStart = .88 + i * .09;
       const lift = smoothstep(exploreAge, liftStart, liftStart + 1.65);
-      const liftEase = lift * lift * (3 - 2 * lift);
+      let liftEase = lift * lift * (3 - 2 * lift);
+      let landEase = 0;
+      if (returnAge >= 0) {
+        const landStart = .08 + i * .07;
+        const land = smoothstep(returnAge, landStart, landStart + 1.38);
+        landEase = land * land * (3 - 2 * land);
+        liftEase *= (1 - landEase);
+      }
       if (liftEase > maxFloat) maxFloat = liftEase;
+
+      // Joyful spring hop + 360° flourish spin + ribbon shimmer when tapped in particle-tree mode.
+      let hop = 0;
+      let flourish = 0;
+      let popGlow = 0;
+      if (entry.popAge >= 0) {
+        entry.popAge += step;
+        const p = clamp(entry.popAge / .95, 0, 1);
+        hop = .34 * Math.sin(p * Math.PI) * (1 - .25 * p) * liftEase;
+        flourish = TAU * (p * p * (3 - 2 * p));
+        popGlow = Math.sin(p * Math.PI) * liftEase;
+        if (entry.popAge >= .95) entry.popAge = -1;
+      }
+
+      if (returnAge < 0) {
+        entry.spinAngle += entry.spinSpeed * liftEase * step;
+        if (entry.spinAngle > Math.PI) entry.spinAngle -= TAU;
+        if (entry.spinAngle < -Math.PI) entry.spinAngle += TAU;
+      }
+      const spinNow = returnAge >= 0 ? entry.spinAngle * (1 - landEase) : entry.spinAngle;
 
       const bob = .18 * Math.sin(exploreAge * 1.25 + entry.bobPhase) * liftEase;
       const lx = lerp(entry.baseX, entry.floatX, liftEase);
-      const ly = lerp(entry.baseY, entry.floatY, liftEase) + bob;
+      const ly = lerp(entry.baseY, entry.floatY, liftEase) + bob + hop;
       const lz = lerp(entry.baseZ, entry.floatZ, liftEase);
       gift.position.set(lx, ly, lz);
 
-      // Dreamy zero-gravity tilt and gentle self-spin.
-      const spinElapsed = Math.max(0, exploreAge - liftStart);
+      // Dreamy zero-gravity tilt and gentle self-spin (smoothly unwinding to rest on return).
       gift.rotation.set(
         entry.tiltX * liftEase * (.55 + .45 * Math.sin(exploreAge * .92 + entry.bobPhase)),
-        entry.baseRotY + entry.spinSpeed * spinElapsed * liftEase,
+        entry.baseRotY + spinNow + flourish,
         entry.tiltZ * liftEase * (.55 + .45 * Math.cos(exploreAge * .84 + entry.bobPhase * 1.3))
       );
 
@@ -3060,13 +3365,13 @@ function createWinterScene(THREE, renderer) {
       shadow.z = entry.baseShadowR * (1 + .75 * liftEase);
       shadow.w = 1 - .74 * liftEase;
 
-      // Subtle starlight glint on ribbons and box edges while levitating.
-      ribbon.emissiveIntensity = .26 * liftEase;
+      // Subtle starlight glint on ribbons and box edges while levitating (brighter pulse when tapped).
+      ribbon.emissiveIntensity = .26 * liftEase + 1.45 * popGlow;
       glint.visible = liftEase > .02;
-      glint.material.opacity = .20 * liftEase;
+      glint.material.opacity = Math.min(1, .20 * liftEase + .58 * popGlow);
 
       // Update golden buoyancy stardust trailing beneath & around this floating gift box.
-      const ringBase = Math.max(entry.width, entry.depth) * .62;
+      const ringBase = Math.max(entry.width, entry.depth) * .62 * (1 + .62 * popGlow);
       for (let k = 0; k < dustPerGift; k++) {
         const phase = k * 2.39996 + entry.bobPhase + exploreAge * (.95 + .25 * (k % 3));
         const frac = (k + ((exploreAge * .45 + k * .19) % 1)) / dustPerGift;
@@ -3096,29 +3401,37 @@ function createWinterScene(THREE, renderer) {
       * (1 - smoothstep(exploreAge, waveAt + .06, waveAt + .30));
   }
 
-  function treePresenceAt(x, y, z, exploreAge) {
+  function treePresenceAt(x, y, z, exploreAge, returnAge = -1) {
     if (exploreAge < 0) return 1;
     const irregularity = .10 * Math.sin(x * 5.7 + z * 4.3 + y * 1.4);
     const fromTop = clamp((7.45 - y) / 7.35, 0, 1);
     const detachAt = Math.max(0, .26 + fromTop * .56 + irregularity);
     const gone = smoothstep(exploreAge, detachAt - .02, detachAt + .20);
-    return clamp(1 - gone, 0, 1);
+    let back = 0;
+    if (returnAge >= 0) {
+      const fromBottom = clamp((y - .10) / 7.35, 0, 1);
+      const reformAt = 1.05 + fromBottom * .55 + irregularity * .7;
+      back = smoothstep(returnAge, reformAt, reformAt + .30);
+    }
+    return clamp(1 - gone + back, 0, 1);
   }
 
-  function applyTreeDissolve(exploreAge, reformAge) {
+  function applyTreeDissolve(exploreAge, reformAge, returnAge = -1, palColors = null) {
     treeDissolve.explore.value = exploreAge;
-    // Keep the solid tree dissolved once it transforms into the rotating particle tree.
-    treeDissolve.reform.value = -1;
-    const fullyDissolved = exploreAge > 1.18;
-    foliageMesh.visible = bark.visible = !fullyDissolved;
+    treeDissolve.reform.value = returnAge;
+    const solidVisible = exploreAge <= 1.18 || (returnAge >= 0 && returnAge >= .82);
+    foliageMesh.visible = bark.visible = solidVisible;
 
     const goneAvg = exploreAge < 0 ? 0 : smoothstep(exploreAge, .28, 1.05);
-    const avgPresence = clamp(1 - goneAvg, 0, 1);
+    const backAvg = returnAge < 0 ? 0 : smoothstep(returnAge, 1.05, 1.90);
+    const avgPresence = clamp(1 - goneAvg + backAvg, 0, 1);
     wireMaterial.opacity = .075 * avgPresence;
     wireLine.visible = avgPresence > .001;
-    // Deepen the winter night backdrop & snow clearing behind the particles so their glow stands out vividly.
-    const nightDim = exploreAge < 0 ? 0 : smoothstep(exploreAge, .35, 1.95);
-    const treeGlow = reformAge < 0 ? 0 : smoothstep(reformAge, .20, 1.45);
+    // Deepen night backdrop behind particles, and smoothly restore warmth when returning to solid tree.
+    const returnEase = returnAge < 0 ? 0 : smoothstep(returnAge, .15, 1.85);
+    const nightDim = (exploreAge < 0 ? 0 : smoothstep(exploreAge, .35, 1.95)) * (1 - returnEase);
+    const treeGlow = (reformAge < 0 ? 0 : smoothstep(reformAge, .20, 1.45))
+      * (1 - (returnAge < 0 ? 0 : smoothstep(returnAge, .08, 1.15)));
     nightLight.value = lerp(1, .42, nightDim);
     groundLight.value = lerp(1, .34, nightDim);
     snowUniforms.brightness.value = lerp(.96, .62, nightDim);
@@ -3126,7 +3439,7 @@ function createWinterScene(THREE, renderer) {
 
     let anyBulb = false;
     glows.forEach(({position}, i) => {
-      const p = treePresenceAt(position.x, position.y, position.z, exploreAge);
+      const p = treePresenceAt(position.x, position.y, position.z, exploreAge, returnAge);
       const charge = treeChargeAt(position.y, exploreAge);
       if (p > .001) anyBulb = true;
       filament.setX(i, p * (1 + .75 * charge));
@@ -3140,7 +3453,7 @@ function createWinterScene(THREE, renderer) {
 
     for (const {index, ornament, material, capGold, cord, glow} of ornaments) {
       const pos = ornament.children[0].position;
-      const p = treePresenceAt(pos.x, pos.y, pos.z, exploreAge);
+      const p = treePresenceAt(pos.x, pos.y, pos.z, exploreAge, returnAge);
       const charge = treeChargeAt(pos.y, exploreAge);
       ornament.visible = p > .001;
       material.opacity = p;
@@ -3149,20 +3462,22 @@ function createWinterScene(THREE, renderer) {
       material.emissiveIntensity = glow * p * (1 + 1.45 * charge);
       glowLevels.setX(index, p * (1 + .95 * charge));
     }
-    haloCloud.visible = !fullyDissolved;
+    haloCloud.visible = solidVisible;
     glowLevels.needsUpdate = true;
 
     const starGone = exploreAge < 0 ? 0 : smoothstep(exploreAge, .24, .44);
-    const starPresence = clamp(1 - starGone, 0, 1);
+    const starBack = returnAge < 0 ? 0 : smoothstep(returnAge, 1.48, 1.88);
+    const starPresence = clamp(1 - starGone + starBack, 0, 1);
     const tapFlash = exploreAge < 0 ? 0 : smoothstep(exploreAge, 0, .08) * (1 - smoothstep(exploreAge, .14, .42));
     const breath = .5 + .5 * Math.sin(exploreAge * 1.6);
     star.visible = starPresence > .001;
     starMaterial.opacity = starPresence;
     starMaterial.emissiveIntensity = 1.14 * starPresence + 1.8 * tapFlash;
     starEdge.material.opacity = .72 * starPresence;
-    if (reformAge >= 0) {
+    if (reformAge >= 0 && (returnAge < 0 || returnAge < 1.25)) {
       starHalo.position.set(0, activeTreeDims.baseY + .936 * activeTreeDims.height, 0);
-      starHalo.material.color.setHex(0xffc26e);
+      if (palColors) starHalo.material.color.copy(palColors.halo);
+      else starHalo.material.color.setHex(0xffc26e);
       starHalo.material.opacity = (.28 + .07 * breath) * treeGlow;
       starHalo.scale.setScalar((1.85 + .22 * breath) * (activeTreeDims.height / 8.5));
     } else {
@@ -3172,6 +3487,10 @@ function createWinterScene(THREE, renderer) {
       starHalo.scale.setScalar(2.18 + 1.10 * starPresence + 1.75 * tapFlash);
     }
     starLight.intensity = .55 * starPresence + .85 * tapFlash;
+    if (palColors) {
+      particleCoreLight.color.copy(palColors.light);
+      particleLowLight.color.copy(palColors.lowLight);
+    }
     particleCoreLight.intensity = (3.4 + .45 * breath) * treeGlow;
     particleLowLight.intensity = (2.1 + .30 * breath) * treeGlow;
   }
@@ -3218,11 +3537,14 @@ function createWinterScene(THREE, renderer) {
     starShowPhase = 'exploring';
     exploreTime = 0;
     reformTime = -1;
+    returnTime = -1;
+    hideWhisper();
     card.classList.add('cinema-mode');
-    updateFloatingGifts(0, 0);
-    applyTreeDissolve(0, -1);
+    updateFloatingGifts(0, 0, -1, 0);
+    applyTreeDissolve(0, -1, -1);
     starAction.setAttribute('aria-disabled', 'true');
     giftAction.hidden = true;
+    syncModeButton();
     setHint('', 0);
     needsRender = true;
   }
@@ -3231,6 +3553,22 @@ function createWinterScene(THREE, renderer) {
     if (starShowPhase !== 'exploring') return;
     starShowPhase = 'reforming';
     reformTime = initialOffset;
+    syncModeButton();
+    needsRender = true;
+  }
+
+  function beginReturnToSolid() {
+    if (starShowPhase !== 'reforming' || reformTime < 1.0) return;
+    if (paused) {
+      paused = false;
+      updatePause();
+    }
+    starShowPhase = 'returning';
+    returnTime = 0;
+    returnStartAngle = carouselAngle;
+    returnTargetAngle = Math.round(carouselAngle / TAU) * TAU;
+    hideWhisper();
+    syncModeButton();
     needsRender = true;
   }
 
@@ -3238,20 +3576,36 @@ function createWinterScene(THREE, renderer) {
     starShowPhase = 'idle';
     exploreTime = -1;
     reformTime = -1;
+    returnTime = -1;
+    hideWhisper();
     card.classList.remove('cinema-mode');
     starHalo.position.copy(star.position);
     starHalo.material.color.setHex(0xffffff);
     particleCoreLight.intensity = 0;
     particleLowLight.intensity = 0;
-    updateFloatingGifts(0, -1, true);
-    starShow.display(-1, -1, 0);
-    applyTreeDissolve(-1, -1);
+    updateFloatingGifts(0, -1, -1, 0, true);
+    starShow.display(-1, -1, 0, -1);
+    applyTreeDissolve(-1, -1, -1);
     if (sceneReady) lightTree();
     card.style.removeProperty('--star-greeting');
     starAction.setAttribute('aria-disabled', 'false');
+    giftAction.hidden = !sceneReady;
+    syncModeButton();
   }
 
   starAction.addEventListener('click', () => beginStarShow(starAction));
+  if (modeButton) {
+    modeButton.addEventListener('click', () => {
+      if (starShowPhase === 'idle') beginStarShow(modeButton);
+      else if (starShowPhase === 'reforming' && reformTime >= 1.0) beginReturnToSolid();
+    });
+  }
+  if (pureButton) {
+    pureButton.addEventListener('click', () => setPureView(!pureView));
+  }
+  for (const dot of paletteDots) {
+    dot.addEventListener('click', () => selectPalette(Number(dot.dataset.palette)));
+  }
   giftAction.addEventListener('click', () => {
     if (giftOpen) takeLetter(giftAction);
     else startGift(giftAction);
@@ -3267,6 +3621,7 @@ function createWinterScene(THREE, renderer) {
     if (changed) {
       sceneReady = ready;
       giftAction.hidden = starAction.hidden = !ready;
+      syncModeButton();
       if (ready) setHint('Tap the star for a surprise', 5.3);
     }
     if (!ready) return changed;
@@ -3279,15 +3634,30 @@ function createWinterScene(THREE, renderer) {
           beginReform(exploreTime - autoReformAt);
         }
       } else if (starShowPhase === 'reforming') {
+        const wasReady = reformTime >= 1.0;
         reformTime += step;
+        if (!wasReady && reformTime >= .90) syncModeButton();
         const spinRamp = motion.matches ? 0 : smoothstep(reformTime, .15, 1.35);
         carouselAngle += particleSpinSpeed * spinRamp * step;
+      } else if (starShowPhase === 'returning') {
+        returnTime += step;
+        const rEase = smoothstep(returnTime, 0, 1.55);
+        carouselAngle = lerp(returnStartAngle, returnTargetAngle, rEase);
+        if (returnTime >= returnDuration) {
+          endStarShow();
+          return true;
+        }
       }
-      updateFloatingGifts(carouselAngle, exploreTime);
-      applyTreeDissolve(exploreTime, reformTime);
-      const greetingDip = starShow.display(exploreTime, reformTime, carouselAngle);
+      const palColors = starShow.updatePalette(delta);
+      updateFloatingGifts(carouselAngle, exploreTime, returnTime, step);
+      applyTreeDissolve(exploreTime, reformTime, returnTime, palColors);
+      const greetingDip = starShow.display(exploreTime, reformTime, carouselAngle, returnTime);
       card.style.setProperty('--star-greeting', String(Math.max(0, 1 - greetingDip)));
       changed = !paused;
+    }
+    if (whisperTime > 0) {
+      whisperTime = Math.max(0, whisperTime - delta);
+      if (!whisperTime) hideWhisper();
     }
     if (hintTime > 0) {
       hintTime = Math.max(0, hintTime - delta);
@@ -3380,17 +3750,63 @@ function createWinterScene(THREE, renderer) {
       const hit = raycaster.intersectObject(target.mesh, false)[0];
       if (hit && !blockedByNeedles(hit.distance)) {
         ringLight(target.entry);
-        return;
+        return true;
       }
+    }
+    return false;
+  }
+
+  function maybeWishSkyTap(clientX, clientY, ndcX, ndcY) {
+    if (ndcY <= -.25) return;
+    const now = performance.now();
+    if (now - lastSkyTap.time < 380 && Math.hypot(clientX - lastSkyTap.x, clientY - lastSkyTap.y) < 36) {
+      lastSkyTap.time = 0;
+      triggerWishMeteor(ndcX, ndcY);
+    } else {
+      lastSkyTap.time = now;
+      lastSkyTap.x = clientX;
+      lastSkyTap.y = clientY;
     }
   }
 
   function tapScene(clientX, clientY, touch) {
-    if (!sceneReady || reading || starShowPhase !== 'idle') return;
+    if (pureView) {
+      setPureView(false);
+      return;
+    }
+    if (!sceneReady || reading) return;
     const bounds = canvas.getBoundingClientRect();
     const x = 2 * (clientX - bounds.left) / bounds.width - 1;
     const y = 1 - 2 * (clientY - bounds.top) / bounds.height;
     raycaster.setFromCamera(screenPoint.set(x, y), camera);
+
+    if (starShowPhase === 'reforming') {
+      if (reformTime >= 1.0) {
+        projected.set(0, activeTreeDims.baseY + .936 * activeTreeDims.height, 0).project(camera);
+        const starDist = Math.hypot((projected.x - x) * bounds.width, (projected.y - y) * bounds.height) / 2;
+        if (Math.abs(projected.z) < 1 && starDist < (touch ? 42 : 34)) {
+          beginReturnToSolid();
+          return;
+        }
+      }
+      if (reformTime >= .75) {
+        const giftHit = raycaster.intersectObjects([...giftTargets], true).find(entry => entry.object.isMesh);
+        if (giftHit) {
+          let group = giftHit.object;
+          while (group && !giftTargets.has(group)) group = group.parent;
+          const idx = gifts.findIndex(entry => entry.gift === group);
+          if (idx >= 0) {
+            gifts[idx].popAge = 0;
+            showWhisper(giftWhispers[idx % giftWhispers.length]);
+            return;
+          }
+        }
+      }
+      maybeWishSkyTap(clientX, clientY, x, y);
+      return;
+    }
+
+    if (starShowPhase !== 'idle') return;
     if (giftOpen && giftRise >= .75 && raycaster.intersectObject(letterMesh, false).length) {
       takeLetter(canvas);
       return;
@@ -3432,7 +3848,9 @@ function createWinterScene(THREE, renderer) {
         return;
       }
     }
-    lightNear(x, y, touch ? 17 : 7);
+    if (!lightNear(x, y, touch ? 17 : 7)) {
+      maybeWishSkyTap(clientX, clientY, x, y);
+    }
   }
 
   lightTree();
@@ -3599,10 +4017,13 @@ function createWinterScene(THREE, renderer) {
       case '-': case '_': zoom(.12); break;
       case 'Home': reset(); break;
       case 'Enter': if (sceneReady && !reading && starShowPhase === 'idle') lightNear(0, 0, viewportWidth); break;
-      case 'Escape': if (giftOpen) returnLetter(); break;
+      case 'Escape': if (pureView) setPureView(false); else if (giftOpen) returnLetter(); break;
       default: return;
     }
     event.preventDefault();
+  });
+  window.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && pureView) setPureView(false);
   });
   resetButton.addEventListener('click', reset);
   new ResizeObserver(resize).observe(canvas);
@@ -3625,8 +4046,11 @@ function createWinterScene(THREE, renderer) {
     returnLetter();
     giftRise = readProgress = 0;
     sceneReady = false;
+    setPureView(false);
+    selectPalette(0, true);
     endStarShow();
     giftAction.hidden = starAction.hidden = true;
+    if (modeButton) modeButton.hidden = true;
     lightTree();
     wind.update(openingTime);
     updatePause();
@@ -3651,6 +4075,10 @@ function createWinterScene(THREE, renderer) {
       crownUniforms.clock.value = time;
       meteorUniforms.time.value = time;
       meteorUniforms.enabled.value = sceneReady && !motion.matches ? 1 : 0;
+      if (wishMeteorUniforms.wishAge.value >= 0) {
+        wishMeteorUniforms.wishAge.value += delta;
+        if (wishMeteorUniforms.wishAge.value > 1.35) wishMeteorUniforms.wishAge.value = -1;
+      }
     }
     const interacting = updateInteractions(delta);
     let moving = false;
@@ -3688,6 +4116,8 @@ try {
   document.documentElement.classList.remove('scene-pending');
   document.querySelector('#scene-error').hidden = false;
   snowButton.disabled = resetButton.disabled = replayButton.disabled = starAction.disabled = true;
+  if (modeButton) modeButton.disabled = true;
+  if (pureButton) pureButton.disabled = true;
   canvas.removeAttribute('tabindex');
   const {clientWidth, clientHeight} = canvas;
   drawForest(clientWidth, clientHeight, 1, clientWidth <= 900 && clientHeight > clientWidth ? .5 : .68);
