@@ -943,13 +943,17 @@ function addWinterBackdrop(THREE, scene, nightLight) {
 function addStarTreeShow(THREE, scene, focalPixels, topper, gift, treeSource) {
   const random = seededRandom(36819);
   const points = [], homes = [], homeColors = [], burstDirs = [], looks = [];
-  const branchRadius = height => .49 * Math.pow(1 - .94 * height, .92);
-  function particle(x, y, z, hx, hy, hz, bx, by, bz, r, g, b, diameter, kind, toGift = 0) {
-    points.push(x, y, z);
+  // Build normalized particle-tree coordinates (x,z in [-1,1] scaled by treeRadius, y in [0,1] scaled by treeHeight)
+  // so the particles reform directly into a ~4/5-screen tree with zero camera zoom.
+  function normalizedRadius(height) {
+    return Math.pow(Math.max(0, 1 - .94 * height), .89);
+  }
+  function particle(nx, ny, nz, hx, hy, hz, bx, by, bz, r, g, b, diameter, kind) {
+    points.push(nx, ny, nz);
     homes.push(hx, hy, hz);
     burstDirs.push(bx, by, bz);
     homeColors.push(r, g, b);
-    looks.push(diameter, random(), kind, toGift);
+    looks.push(diameter, random(), kind, 0);
   }
 
   // Sample particles directly from the actual 3D tree geometry (needles, trunk, lights, baubles, star).
@@ -982,12 +986,12 @@ function addStarTreeShow(THREE, scene, focalPixels, topper, gift, treeSource) {
     const bz = (hz / radialLen) * bScale;
 
     const height = THREE.MathUtils.clamp((hy - .55) / 6.45, 0, 1);
-    const turn = Math.atan2(hz, hx) + (random() - .5) * .65;
+    const turn = Math.atan2(hz, hx) + (random() - .5) * .55;
     const tier = height * 9 - Math.floor(height * 9);
-    const radius = branchRadius(height) * (.45 + .55 * Math.sqrt(random())) * (1 - .16 * tier);
-    const ty = -.47 + .84 * height + .018 * Math.sin(turn * 3 + tier * 2) * (1 - height);
-    particle(Math.cos(turn) * radius, ty, Math.sin(turn) * radius,
-      hx, hy, hz, bx, by, bz, r, g, b, .034 + .046 * Math.pow(random(), 2), 0, 0);
+    const radius = normalizedRadius(height) * (.42 + .58 * Math.sqrt(random())) * (1 - .16 * tier);
+    const ny = .03 + .86 * height + .016 * Math.sin(turn * 3 + tier * 2) * (1 - height);
+    particle(Math.cos(turn) * radius, ny, Math.sin(turn) * radius,
+      hx, hy, hz, bx, by, bz, r, g, b, .048 + .064 * Math.pow(random(), 2), 0);
   }
 
   // Trunk / bark particles directly along the real wooden trunk.
@@ -998,12 +1002,12 @@ function addStarTreeShow(THREE, scene, focalPixels, topper, gift, treeSource) {
     const angle = random() * TAU;
     const hx = Math.cos(angle) * trunkR;
     const hz = Math.sin(angle) * trunkR;
-    const radius = branchRadius(height) * (.18 + .35 * random());
-    const ty = -.47 + .84 * height;
-    particle(Math.cos(angle) * radius, ty, Math.sin(angle) * radius,
+    const radius = THREE.MathUtils.lerp(.09, .02, height) * (.45 + .55 * random());
+    const ny = .005 + .88 * height;
+    particle(Math.cos(angle) * radius, ny, Math.sin(angle) * radius,
       hx, hy, hz, Math.cos(angle) * .22, .12 * random(), Math.sin(angle) * .22,
       .62 + .18 * random(), .46 + .16 * random(), .30 + .12 * random(),
-      .032 + .035 * random(), 0, 0);
+      .045 + .048 * random(), 0);
   }
 
   // Fairy lights & spiral garland sampled directly from the real bulbs along the tree.
@@ -1019,16 +1023,15 @@ function addStarTreeShow(THREE, scene, focalPixels, topper, gift, treeSource) {
     const by = .10 + .22 * random();
     const bz = (hz / radialLen) * (.22 + .24 * random());
     const height = THREE.MathUtils.clamp((hy - .70) / 6.1, 0, 1);
-    const turn = height * TAU * 8.7 + (random() - .5) * .18;
-    const radius = branchRadius(height) * (1.03 + .05 * Math.sin(turn * 3));
-    const toGift = i % 4 === 0 ? 1 : 0;
-    particle(radius * Math.cos(turn), -.456 + .82 * height, radius * Math.sin(turn),
+    const turn = height * TAU * 8.7 + (random() - .5) * .16;
+    const radius = normalizedRadius(height) * (1.03 + .05 * Math.sin(turn * 3));
+    particle(radius * Math.cos(turn), .04 + .84 * height, radius * Math.sin(turn),
       hx, hy, hz, bx, by, bz,
       Math.min(1, bulb.tint.r * 1.1), Math.min(1, bulb.tint.g * 1.05), Math.min(1, bulb.tint.b * .95),
-      .035 + .039 * random(), 1, toGift);
+      .050 + .054 * random(), 1);
   }
 
-  // Bauble ornament particles: 20 per ornament with local spherical starburst vectors.
+  // Bauble ornament particles: 20 per ornament with local starbursts, reforming inside the 4/5 crown.
   for (let i = 0; i < treeSource.ornaments.length; i++) {
     const entry = treeSource.ornaments[i];
     const sphere = entry.ornament.children[0];
@@ -1038,8 +1041,10 @@ function addStarTreeShow(THREE, scene, focalPixels, topper, gift, treeSource) {
     const cr = Math.min(1, mat.color.r * .38 + mat.emissive.r * .86);
     const cg = Math.min(1, mat.color.g * .38 + mat.emissive.g * .86);
     const cb = Math.min(1, mat.color.b * .38 + mat.emissive.b * .86);
+    const nxCenter = center.x / 2.76;
+    const nyCenter = .03 + THREE.MathUtils.clamp((center.y - .62) / 6.45, 0, 1) * .86;
+    const nzCenter = center.z / 2.76;
     for (let k = 0; k < 20; k++) {
-      // Evenly distributed spherical flower burst per bauble.
       const phi = Math.acos(1 - 2 * ((k + .5) / 20));
       const theta = k * 2.39996 + i * 1.13 + (random() - .5) * .28;
       const dx = Math.sin(phi) * Math.cos(theta);
@@ -1050,22 +1055,14 @@ function addStarTreeShow(THREE, scene, focalPixels, topper, gift, treeSource) {
       const hy = center.y + dy * rad;
       const hz = center.z + dz * rad;
       const burstSpeed = .58 + .54 * random();
-      const height = THREE.MathUtils.clamp((center.y - .6) / 6.3, .05, .94);
-      const turn = Math.atan2(center.z, center.x) + (random() - .5) * .35;
-      const radius = branchRadius(height) * .97;
-      const toGift = k < 3 && i % 3 === 0 ? 1 : 0;
-      particle(radius * Math.cos(turn), -.47 + .84 * height, radius * Math.sin(turn),
+      const orbR = rSphere * (.84 + .36 * random());
+      particle(nxCenter + dx * (orbR / 2.76), nyCenter + dy * (orbR / 8.0), nzCenter + dz * (orbR / 2.76),
         hx, hy, hz, dx * burstSpeed, dy * burstSpeed + .08, dz * burstSpeed,
-        cr, cg, cb, .048 + .056 * random(), 2, toGift);
+        cr, cg, cb, .054 + .058 * random(), 2);
     }
   }
 
   // Topper star particles sampled directly on the actual 3D bevelled star geometry.
-  const tip = Array.from({length: 10}, (_, i) => {
-    const angle = Math.PI / 2 + i * TAU / 10;
-    const radius = i % 2 ? .46 : 1;
-    return [Math.cos(angle) * radius, Math.sin(angle) * radius];
-  });
   const starCos = Math.cos(topper.rotation.y);
   const starSin = Math.sin(topper.rotation.y);
   const starBorder = treeSource.starBorder;
@@ -1076,7 +1073,7 @@ function addStarTreeShow(THREE, scene, focalPixels, topper, gift, treeSource) {
     const a = starBorder[index], b = starBorder[(index + 1) % starBorder.length];
     const lx = (a.x + (b.x - a.x) * amount) * rayFill;
     const ly = (a.y + (b.y - a.y) * amount) * rayFill;
-    const lz = (random() - .5) * .22 * (1 - .45 * rayFill);
+    const lz = (random() - .5) * .26 * (1 - .45 * rayFill);
     const hx = topper.position.x + lx * starCos + lz * starSin;
     const hy = topper.position.y + ly;
     const hz = topper.position.z - lx * starSin + lz * starCos;
@@ -1085,27 +1082,26 @@ function addStarTreeShow(THREE, scene, focalPixels, topper, gift, treeSource) {
     const bx = ((lx * starCos + lz * starSin) / len) * starPop;
     const by = (ly / len) * starPop + .16;
     const bz = ((-lx * starSin + lz * starCos) / len) * starPop;
-
-    const first = tip[index], second = tip[(index + 1) % tip.length];
-    const tx = (first[0] + (second[0] - first[0]) * amount) * rayFill;
-    const ty = (first[1] + (second[1] - first[1]) * amount) * rayFill;
-    const toGift = i % 2 === 0 ? 1 : 0;
-    particle(tx * .159, .436 + ty * .071, (random() - .5) * .065,
+    // Place normalized star cleanly at the top [0.87..1.00] of the reformed tree.
+    const rx = (lx * starCos + lz * starSin) * .42;
+    const rz = (-lx * starSin + lz * starCos) * .42;
+    const ny = .935 + ly * .115;
+    particle(rx, ny, rz,
       hx, hy, hz, bx, by, bz, 1.0, .86 + .10 * random(), .52 + .24 * random(),
-      .032 + .042 * random(), 3, toGift);
+      .048 + .056 * random(), 3);
   }
 
-  // Soft outer bokeh orbs also originate from the real tree's outer tips & lights.
+  // Soft outer bokeh orbs orbit softly around the rotating particle tree.
   for (let i = 0; i < 128; i++) {
     const sourceTip = outerTips[i % outerTips.length];
     const turn = random() * TAU;
-    const radius = .55 + random() * .24;
+    const radius = 1.08 + random() * .48;
     const radialLen = Math.hypot(sourceTip[0], sourceTip[2]) || 1;
-    particle(radius * Math.cos(turn), -.45 + random() * .81, radius * Math.sin(turn),
+    particle(radius * Math.cos(turn), .06 + random() * .86, radius * Math.sin(turn),
       sourceTip[0], sourceTip[1], sourceTip[2],
       (sourceTip[0] / radialLen) * .35, .18, (sourceTip[2] / radialLen) * .35,
       Math.min(1, sourceTip[3] * .5 + .5), Math.min(1, sourceTip[4] * .6 + .35), Math.min(1, sourceTip[5] * .5 + .3),
-      .078 + .158 * random(), 4, i % 3 === 0 ? 1 : 0);
+      .105 + .19 * random(), 4);
   }
 
   const scatter = new THREE.BufferAttribute(new Float32Array(points.length), 3);
@@ -1119,19 +1115,17 @@ function addStarTreeShow(THREE, scene, focalPixels, topper, gift, treeSource) {
   geometry.setAttribute('scatterPosition', scatter);
 
   const uniforms = {
-    focalPixels, exploreAge: {value: -1}, reformAge: {value: -1}, sizeScale: {value: 1},
-    treeCenter: {value: new THREE.Vector3()},
-    treeSize: {value: new THREE.Vector3()}, boxCenter: {value: gift.position.clone()},
+    focalPixels, exploreAge: {value: -1}, reformAge: {value: -1}, spinAngle: {value: 0},
+    treeBaseY: {value: .15}, treeHeight: {value: 9.0}, treeRadius: {value: 3.2}, sizeScale: {value: 1},
     cursorRayOrigin: {value: new THREE.Vector3()},
     cursorRayDir: {value: new THREE.Vector3(0, 0, -1)},
     cursorStrength: {value: 0},
   };
-  uniforms.boxCenter.value.y += .30;
   const particles = new THREE.Points(geometry, new THREE.ShaderMaterial({
     uniforms, transparent: true, depthTest: false, depthWrite: false, blending: THREE.AdditiveBlending,
     vertexShader: `
-      uniform float focalPixels, exploreAge, reformAge, sizeScale, cursorStrength;
-      uniform vec3 treeCenter, treeSize, boxCenter, cursorRayOrigin, cursorRayDir;
+      uniform float focalPixels, exploreAge, reformAge, spinAngle, treeBaseY, treeHeight, treeRadius, sizeScale, cursorStrength;
+      uniform vec3 cursorRayOrigin, cursorRayDir;
       attribute vec3 homePosition, homeColor, burstDir, scatterPosition;
       attribute vec4 appearance;
       varying vec3 tint;
@@ -1140,25 +1134,22 @@ function addStarTreeShow(THREE, scene, focalPixels, topper, gift, treeSource) {
       void main() {
         float seed = appearance.y;
         float kind = appearance.z;
-        float toGift = appearance.w;
         bokeh = step(3.5, kind);
         float isBauble = step(1.5, kind) * (1.0 - step(2.5, kind));
-        float isTopper = step(2.5, kind) * (1.0 - step(3.5, kind));
 
         float detachAt = treeDetachAt(homePosition);
-        float reformAt = treeReformAt(homePosition);
 
         // Particle awakens right on the solid tree as the charge wave gives way to disassembly.
         float born = smoothstep(detachAt - .07, detachAt + .05, exploreAge);
 
-        // Stage 1: crisp local flower pop (especially vivid for baubles & star) before drifting into the sea.
+        // Stage 1: crisp local flower pop (especially vivid for baubles & star) before drifting outward.
         float popDuration = mix(.34, .44, isBauble);
         float pop = smoothstep(detachAt, detachAt + popDuration, exploreAge);
         float popEase = 1.0 - pow(1.0 - pop, 3.0);
         float popFlash = sin(3.14159 * pop);
         vec3 poppedHome = homePosition + burstDir * popEase;
 
-        // Stage 2: outward swirling expansion into the 3D explorable starlight sea.
+        // Stage 2: outward swirling expansion from the disassembled tree.
         float driftStart = detachAt + mix(.02, .16, isBauble);
         float burst = smoothstep(driftStart, driftStart + 1.08 + seed * .26, exploreAge);
         float burstEase = 1.0 - pow(1.0 - burst, 2.3);
@@ -1170,7 +1161,6 @@ function addStarTreeShow(THREE, scene, focalPixels, topper, gift, treeSource) {
           + tangent * (.46 + .52 * seed)
           + vec3(0.0, .20 + .40 * seed, 0.0)) * liftArc;
 
-        // Continuous slow cosmic drift while the user explores the disassembled star sea.
         float seaElapsed = max(0.0, exploreAge - driftStart);
         float seaSpin = seaElapsed * (.048 + .035 * seed);
         mat2 seaTurn = mat2(cos(seaSpin), -sin(seaSpin), sin(seaSpin), cos(seaSpin));
@@ -1185,10 +1175,10 @@ function addStarTreeShow(THREE, scene, focalPixels, topper, gift, treeSource) {
 
         vec3 seaPoint = mix(poppedHome, rotatedScatter, burstEase) + swirlOffset + floatWave;
 
-        // Stage 3 (on second tap): gather smoothly into the luminous rotating particle tree.
-        float gather = reformAge < 0.0 ? 0.0 : smoothstep(.02 + .20 * seed, 1.18 + .14 * seed, reformAge);
+        // Stage 3: seamlessly gather directly into the 4/5-screen rotating particle Christmas tree.
+        float gather = reformAge < 0.0 ? 0.0 : smoothstep(.02 + .20 * seed, 1.24 + .16 * seed, reformAge);
 
-        // Gentle cursor/touch wake parting & swirling nearby particles in the starlight sea.
+        // Gentle cursor/touch wake during the outward swirl.
         vec3 toParticle = seaPoint - cursorRayOrigin;
         float alongRay = max(0.0, dot(toParticle, cursorRayDir));
         vec3 closestOnRay = cursorRayOrigin + cursorRayDir * alongRay;
@@ -1200,68 +1190,46 @@ function addStarTreeShow(THREE, scene, focalPixels, topper, gift, treeSource) {
         vec3 wakeSwirl = normalize(cross(cursorRayDir, pushDir) + vec3(.0001));
         seaPoint += (pushDir * 1.15 + wakeSwirl * .58) * wake;
 
-        float spinTime = reformAge < 0.0 ? 0.0 : reformAge;
-        float angle = .23 + .96 * spinTime;
-        float face = atan(cameraPosition.x - treeCenter.x, cameraPosition.z - treeCenter.z);
-        float turnAngle = mix(angle, face + .45 * sin(spinTime * 1.1), isTopper);
-        mat2 turn = mat2(cos(turnAngle), -sin(turnAngle), sin(turnAngle), cos(turnAngle));
-        vec3 crown = position;
-        crown.xz = turn * crown.xz;
-        vec3 treePoint = treeCenter + crown * treeSize;
+        // Exact Y-axis rotation locked to the floating gift carousel, scaled directly to 4/5 screen height.
+        mat2 turn = mat2(cos(spinAngle), -sin(spinAngle), sin(spinAngle), cos(spinAngle));
+        vec3 treePoint = vec3(
+          position.x * treeRadius,
+          treeBaseY + position.y * treeHeight,
+          position.z * treeRadius
+        );
+        treePoint.xz = turn * treePoint.xz;
+        treePoint.y += .028 * sin(exploreAge * 1.15 + seed * 37.0) * gather;
 
         vec3 point = mix(seaPoint, treePoint, gather);
         float curl = sin(3.14159 * gather);
-        point.xz += .075 * treeSize.x * curl * vec2(cos(21.0 * seed + exploreAge * 3.0), sin(21.0 * seed + exploreAge * 3.0));
-
-        // Stage 4: tree particles reassemble back to homePosition; golden stream opens the gift box.
-        float returnFlight = 0.0;
-        if (reformAge >= 0.0) {
-          float treeReturn = smoothstep(2.32 + .20 * seed, reformAt + .10, reformAge);
-          float giftReturn = smoothstep(2.34 + .24 * seed, 3.42, reformAge);
-          returnFlight = mix(treeReturn, giftReturn, toGift);
-          float gatherAngle = seed * 31.4 + reformAge * 4.1;
-          vec3 destination = mix(homePosition, boxCenter, toGift);
-          vec3 returnArc = vec3(cos(gatherAngle), .16 + seed * .25, sin(gatherAngle))
-            * (1.0 - returnFlight) * returnFlight * mix(2.1, treeSize.x * .33, toGift);
-          point = mix(point, destination, returnFlight) + returnArc;
-        }
+        point.xz += .48 * curl * vec2(cos(21.0 * seed + exploreAge * 3.0), sin(21.0 * seed + exploreAge * 3.0));
 
         vec4 eye = viewMatrix * vec4(point, 1.0);
         float detachPulse = (sin(3.14159 * burst) + .85 * isBauble * popFlash) * (1.0 - gather);
-        float size = focalPixels * appearance.x * sizeScale / max(.6, -eye.z);
+        float scaleFactor = mix(1.0, sizeScale, gather);
+        float size = focalPixels * appearance.x * scaleFactor / max(.6, -eye.z);
         gl_PointSize = clamp(
-          size * mix(.90, 1.28, (1.0 - gather) + .30 * detachPulse) * (1.0 + .28 * wake),
+          size * mix(.92, 1.24, (1.0 - gather) + .26 * detachPulse) * (1.0 + .28 * wake),
           1.35, mix(18.0, 42.0, bokeh)
         );
 
         float twinkle = .80 + .20 * sin(43.0 * seed + exploreAge * (2.2 + 1.8 * seed));
-        float endFade = 1.0;
-        if (reformAge >= 0.0) {
-          float treeGoneBack = 1.0 - smoothstep(reformAt + .02, reformAt + .26, reformAge);
-          float giftGone = 1.0 - smoothstep(3.12, 3.56, reformAge);
-          endFade = mix(treeGoneBack, giftGone, toGift);
-        }
-        float fade = born * endFade;
-
-        float depthGlow = mix(.64, 1.0, smoothstep(0.0, .45, crown.z + .25));
+        float depthGlow = mix(.68, 1.0, smoothstep(-treeRadius * .85, treeRadius * .80, treePoint.z));
         float embedded = mix(.86, depthGlow, gather);
-        strength = fade * embedded * twinkle * mix(.70, 1.0, step(.5, kind));
-        strength *= (1.0 + .40 * detachPulse + .55 * wake);
-        strength *= mix(1.0, .40 * (1.0 - .45 * gather), bokeh);
+        strength = born * embedded * twinkle * mix(.76, 1.0, step(.5, kind)) * mix(1.0, 1.18, gather);
+        strength *= (1.0 + .38 * detachPulse + .55 * wake);
+        strength *= mix(1.0, .34 * (1.0 - .30 * gather), bokeh);
         sparkle = clamp(step(.83, seed) * (1.0 - bokeh) * mix(.58, 1.0, step(.5, kind))
           + isBauble * popFlash * .95 + wake * .65, 0.0, 1.0);
 
         vec3 pine = mix(vec3(.27, .78, .52), vec3(.72, 1.0, .85), seed);
         vec3 gold = mix(vec3(1.0, .60, .26), vec3(1.0, .94, .70), seed);
-        vec3 accents = mix(vec3(1.0, .46, .39), vec3(.87, .93, 1.0), seed);
         vec3 formed = mix(pine, gold, step(.5, kind));
-        formed = mix(formed, accents, isBauble);
+        formed = mix(formed, mix(homeColor, vec3(1.0, .86, .74), .18), isBauble);
 
-        // Keep bauble flowers vividly in their true crimson/gold/cream colors during the burst!
-        vec3 seaTint = mix(homeColor, mix(homeColor, gold, mix(.36, .14, isBauble)), burst * (1.0 - gather));
+        vec3 seaTint = mix(homeColor, mix(homeColor, gold, mix(.34, .12, isBauble)), burst * (1.0 - gather));
         seaTint = mix(seaTint, vec3(1.0, .93, .76), wake * .55 + isBauble * popFlash * .25);
-        vec3 showTint = mix(seaTint, formed, gather);
-        tint = mix(showTint, mix(homeColor, gold, toGift), returnFlight * .65);
+        tint = mix(seaTint, formed, gather);
         gl_Position = projectionMatrix * eye;
       }
     `,
@@ -1277,7 +1245,7 @@ function addStarTreeShow(THREE, scene, focalPixels, topper, gift, treeSource) {
       }
     `,
   }));
-  particles.name = 'Giant rotating particle tree';
+  particles.name = 'Rotating particle Christmas tree';
   particles.renderOrder = 12;
   particles.frustumCulled = false;
   particles.visible = false;
@@ -1311,30 +1279,22 @@ function addStarTreeShow(THREE, scene, focalPixels, topper, gift, treeSource) {
   veil.visible = false;
   scene.add(veil);
 
-  const ray = new THREE.Vector3();
   const focus = new THREE.Vector3();
   const cursorTargetDir = new THREE.Vector3(0, 0, -1);
 
-  function frameShowcase(camera, distance) {
-    const depth = distance * .72;
-    const height = 2 * depth * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
-    const width = Math.min(height * camera.aspect * .87, height * .79);
-    ray.set(.015, .035, .4).unproject(camera).sub(camera.position).normalize();
-    uniforms.treeCenter.value.copy(camera.position).addScaledVector(ray, depth);
-    uniforms.treeSize.value.set(width, height * .83, width * .74);
-    uniforms.sizeScale.value = distance / 17.5;
-  }
-
-  function launch(camera, distance) {
+  function launch(camera, distance, dims) {
     const spread = seededRandom(55018);
-    frameShowcase(camera, distance);
+    uniforms.treeBaseY.value = dims.baseY;
+    uniforms.treeHeight.value = dims.height;
+    uniforms.treeRadius.value = dims.radius;
+    uniforms.sizeScale.value = THREE.MathUtils.clamp(dims.height / 7.8, 1.0, 1.65);
     focus.copy(topper.position).project(camera);
     veilUniforms.focus.value.set(focus.x, focus.y);
     veilUniforms.aspect.value = camera.aspect;
     uniforms.cursorStrength.value = 0;
 
-    // Explode each particle radially outward from its real position on the tree into a balanced 3D star sea.
-    const scale = THREE.MathUtils.clamp(distance / 15.5, .78, 1.42);
+    // Explode each particle radially outward from its real position on the tree in 3D world space.
+    const scale = THREE.MathUtils.clamp(distance / 15.5, .78, 1.55);
     for (let i = 0; i < scatter.count; i++) {
       const hx = homes[i * 3];
       const hy = homes[i * 3 + 1];
@@ -1345,16 +1305,16 @@ function addStarTreeShow(THREE, scene, focalPixels, topper, gift, treeSource) {
       const theta = baseAngle + (spread() - .5) * 1.15;
       if (kind === 3) {
         const outR = (1.5 + spread() * 3.9) * scale;
-        const outY = Math.max(1.4, hy + (spread() - .36) * 3.2 * scale);
+        const outY = Math.max(1.4, hy + (spread() - .22) * 3.8 * scale);
         scatter.setXYZ(i, hx + Math.cos(theta) * outR, outY, hz + Math.sin(theta) * outR);
       } else if (kind === 4) {
         const outR = (3.6 + spread() * 5.6) * scale;
-        const outY = Math.max(.45, hy + (spread() - .35) * 3.6 * scale);
+        const outY = Math.max(.45, hy + (spread() - .25) * 4.2 * scale);
         scatter.setXYZ(i, hx + Math.cos(theta) * outR, outY, hz + Math.sin(theta) * outR);
       } else {
         const lowerBoost = 1.0 + .42 * (1.0 - THREE.MathUtils.clamp(hy / 7.2, 0, 1));
         const outR = (2.2 + spread() * 4.9) * lowerBoost * scale;
-        const outY = Math.max(.32, hy + (spread() - .36) * 3.1 * scale);
+        const outY = Math.max(.32, hy + (spread() - .28) * 3.6 * scale);
         scatter.setXYZ(i, hx + Math.cos(theta) * outR, outY, hz + Math.sin(theta) * outR);
       }
     }
@@ -1379,26 +1339,30 @@ function addStarTreeShow(THREE, scene, focalPixels, topper, gift, treeSource) {
     );
   }
 
-  function display(exploreAge, reformAge) {
+  function display(exploreAge, reformAge, spinAngle) {
     const active = exploreAge >= 0;
-    particles.visible = veil.visible = active;
-    if (!active) return 0;
+    particles.visible = active;
+    if (!active) {
+      veil.visible = false;
+      return 0;
+    }
     uniforms.exploreAge.value = exploreAge;
     uniforms.reformAge.value = reformAge;
+    uniforms.spinAngle.value = spinAngle;
 
-    const seaShade = .28 * THREE.MathUtils.smoothstep(exploreAge, .55, 1.45);
-    const reformBoost = reformAge < 0 ? 0
-      : .26 * THREE.MathUtils.smoothstep(reformAge, .10, .95) * (1 - THREE.MathUtils.smoothstep(reformAge, 2.35, 3.35));
-    const exitFade = reformAge < 0 ? 1 : 1 - THREE.MathUtils.smoothstep(reformAge, 2.45, 3.50);
-    veilUniforms.opacity.value = (seaShade + reformBoost) * exitFade;
-    veilUniforms.flash.value = .68 * THREE.MathUtils.smoothstep(exploreAge, 0, .10)
+    // Brief warm flash at the star and a light atmospheric dip during burst; clear once particle tree forms.
+    const burstShade = .18 * THREE.MathUtils.smoothstep(exploreAge, .45, 1.30)
+      * (reformAge < 0 ? 1 : 1 - THREE.MathUtils.smoothstep(reformAge, .20, 1.25));
+    const flash = .68 * THREE.MathUtils.smoothstep(exploreAge, 0, .10)
       * (1 - THREE.MathUtils.smoothstep(exploreAge, .14, .48));
+    veil.visible = burstShade > .001 || flash > .001;
+    veilUniforms.opacity.value = burstShade;
+    veilUniforms.flash.value = flash;
 
-    const greetingOut = THREE.MathUtils.smoothstep(exploreAge, .40, 1.35);
-    const greetingBack = reformAge < 0 ? 1 : 1 - THREE.MathUtils.smoothstep(reformAge, 2.78, 3.68);
-    return greetingOut * greetingBack;
+    // Fade the greeting text completely out so the 4/5-screen rotating particle tree takes center stage.
+    return THREE.MathUtils.smoothstep(exploreAge, .22, 1.02);
   }
-  return {launch, prepareReform: frameShowcase, updateCursor, display};
+  return {launch, updateCursor, display};
 }
 
 function createWinterScene(THREE, renderer) {
@@ -2033,6 +1997,9 @@ function createWinterScene(THREE, renderer) {
   const groundLight = {value: 0};
   const gifts = [];
   const giftShadows = [];
+  const giftGroup = new THREE.Group();
+  giftGroup.name = 'Gift carousel';
+  scene.add(giftGroup);
   const ground = new THREE.Mesh(new THREE.CircleGeometry(228, 96), new THREE.ShaderMaterial({
     uniforms: {giftShadows: {value: giftShadows}, nightLight, groundLight},
     vertexShader: `
@@ -2262,8 +2229,27 @@ function createWinterScene(THREE, renderer) {
     }));
     gift.add(glint);
     const phase = THREE.MathUtils.euclideanModulo(Math.atan2(z, x) - wind.footAngle, TAU) / TAU;
-    gifts.push({gift, wrapping, ribbon, glint, shadow, arrival: wind.touchdown + .68 * phase});
-    scene.add(gift);
+    const orbitSpecs = [
+      {angle: 2.45, hFrac: .17, pad: .48, tiltX: .20, tiltZ: -.22, spin: .24},
+      {angle: 1.55, hFrac: .52, pad: .46, tiltX: -.22, tiltZ: .18, spin: -.30},
+      {angle: .68,  hFrac: .11, pad: .52, tiltX: .17, tiltZ: .20, spin: .19},
+      {angle: -.22, hFrac: .41, pad: .48, tiltX: -.19, tiltZ: -.23, spin: .28},
+      {angle: -2.05, hFrac: .25, pad: .50, tiltX: .23, tiltZ: -.17, spin: -.22},
+      {angle: -2.96, hFrac: .33, pad: .48, tiltX: -.18, tiltZ: .22, spin: .26},
+      {angle: -1.12, hFrac: .63, pad: .44, tiltX: .24, tiltZ: .19, spin: -.34},
+    ];
+    const spec = orbitSpecs[gifts.length] || orbitSpecs[0];
+    gifts.push({
+      gift, wrapping, ribbon, glint, shadow,
+      baseX: x, baseY: -.065, baseZ: z, baseRotY: rotation, baseShadowR: shadow.z,
+      orbitAngle: spec.angle, hFrac: spec.hFrac, orbitPad: spec.pad,
+      floatX: x, floatY: 1.5, floatZ: z,
+      tiltX: spec.tiltX, tiltZ: spec.tiltZ, spinSpeed: spec.spin,
+      bobPhase: gifts.length * 1.73,
+      width, height, depth,
+      arrival: wind.touchdown + .68 * phase,
+    });
+    giftGroup.add(gift);
   }
   present(-1.26, 1.19, .83, .51, .60, -.23, wrapColors[0], 0xf1be7c);
   present(-.65, 1.84, .51, .32, .48, .29, wrapColors[2], 0x702541, true);
@@ -2603,6 +2589,22 @@ function createWinterScene(THREE, renderer) {
   letterDust.frustumCulled = false;
   letterDust.visible = false;
   scene.add(letterDust);
+
+  // Delicate golden stardust cushions drifting beneath each levitating gift box.
+  const dustPerGift = 16;
+  const floatDustPositions = new THREE.BufferAttribute(new Float32Array(gifts.length * dustPerGift * 3), 3);
+  floatDustPositions.setUsage(THREE.DynamicDrawUsage);
+  const floatDustGeometry = new THREE.BufferGeometry();
+  floatDustGeometry.setAttribute('position', floatDustPositions);
+  const giftFloatDust = new THREE.Points(floatDustGeometry, new THREE.PointsMaterial({
+    size: .12, map: giftSparkMap, color: 0xffe2aa, transparent: true, depthWrite: false,
+    blending: THREE.AdditiveBlending, opacity: 0, toneMapped: false,
+  }));
+  giftFloatDust.name = 'Floating gift stardust';
+  giftFloatDust.frustumCulled = false;
+  giftFloatDust.renderOrder = 11;
+  giftFloatDust.visible = false;
+  giftGroup.add(giftFloatDust);
   const footDirection = new THREE.Vector3(surprise.gift.position.x, 0, surprise.gift.position.z).normalize();
   const towardViewer = new THREE.Vector3();
   const cardTurn = new THREE.Quaternion();
@@ -2627,11 +2629,12 @@ function createWinterScene(THREE, renderer) {
   scene.add(charms);
 
   const autoReformAt = 1.45;
-  const stardustOpensGift = 3.16;
-  const reformDuration = 3.90;
+  const particleSpinSpeed = .52;
   let starShowPhase = 'idle'; // 'idle' | 'exploring' | 'reforming'
   let exploreTime = -1;
   let reformTime = -1;
+  let carouselAngle = 0;
+  let screenCenterY = .477;
   const cursorState = {ndcX: 0, ndcY: 0, idleTime: 99, over: false};
   let starFocus = canvas;
   let sceneReady = false;
@@ -2692,6 +2695,86 @@ function createWinterScene(THREE, renderer) {
     needsRender = true;
   }
 
+  function updateFloatingGifts(angle, exploreAge, reset = false) {
+    carouselAngle = angle;
+    giftGroup.rotation.y = angle;
+    const c = Math.cos(angle);
+    const s = Math.sin(angle);
+    let maxFloat = 0;
+    let dustIndex = 0;
+
+    for (let i = 0; i < gifts.length; i++) {
+      const entry = gifts[i];
+      const {gift, ribbon, glint, shadow} = entry;
+      if (reset || exploreAge < 0) {
+        gift.position.set(entry.baseX, entry.baseY, entry.baseZ);
+        gift.rotation.set(0, entry.baseRotY, 0);
+        shadow.x = entry.baseX;
+        shadow.y = -entry.baseZ;
+        shadow.z = entry.baseShadowR;
+        shadow.w = sceneReady ? 1 : shadow.w;
+        ribbon.emissiveIntensity = 0;
+        glint.material.opacity = 0;
+        glint.visible = false;
+        continue;
+      }
+
+      // Staggered organic lift-off as the tree disassembles and coalesces into the rotating particle tree.
+      const liftStart = .88 + i * .09;
+      const lift = smoothstep(exploreAge, liftStart, liftStart + 1.65);
+      const liftEase = lift * lift * (3 - 2 * lift);
+      if (liftEase > maxFloat) maxFloat = liftEase;
+
+      const bob = .18 * Math.sin(exploreAge * 1.25 + entry.bobPhase) * liftEase;
+      const lx = lerp(entry.baseX, entry.floatX, liftEase);
+      const ly = lerp(entry.baseY, entry.floatY, liftEase) + bob;
+      const lz = lerp(entry.baseZ, entry.floatZ, liftEase);
+      gift.position.set(lx, ly, lz);
+
+      // Dreamy zero-gravity tilt and gentle self-spin.
+      const spinElapsed = Math.max(0, exploreAge - liftStart);
+      gift.rotation.set(
+        entry.tiltX * liftEase * (.55 + .45 * Math.sin(exploreAge * .92 + entry.bobPhase)),
+        entry.baseRotY + entry.spinSpeed * spinElapsed * liftEase,
+        entry.tiltZ * liftEase * (.55 + .45 * Math.cos(exploreAge * .84 + entry.bobPhase * 1.3))
+      );
+
+      // Soften and widen ground shadow proportionally as each box rises off the snow.
+      const wx = lx * c + lz * s;
+      const wz = -lx * s + lz * c;
+      shadow.x = wx;
+      shadow.y = -wz;
+      shadow.z = entry.baseShadowR * (1 + .75 * liftEase);
+      shadow.w = 1 - .74 * liftEase;
+
+      // Subtle starlight glint on ribbons and box edges while levitating.
+      ribbon.emissiveIntensity = .26 * liftEase;
+      glint.visible = liftEase > .02;
+      glint.material.opacity = .20 * liftEase;
+
+      // Update golden buoyancy stardust trailing beneath & around this floating gift box.
+      const ringBase = Math.max(entry.width, entry.depth) * .62;
+      for (let k = 0; k < dustPerGift; k++) {
+        const phase = k * 2.39996 + entry.bobPhase + exploreAge * (.95 + .25 * (k % 3));
+        const frac = (k + ((exploreAge * .45 + k * .19) % 1)) / dustPerGift;
+        const r = ringBase * (.35 + .95 * (1 - frac * .55));
+        const dy = -.10 - frac * .62 + .18 * Math.sin(phase * 1.4);
+        floatDustPositions.setXYZ(
+          dustIndex++,
+          lx + Math.cos(phase) * r,
+          ly + dy,
+          lz + Math.sin(phase) * r
+        );
+      }
+    }
+
+    giftFloatDust.visible = !reset && maxFloat > .02;
+    if (giftFloatDust.visible) {
+      giftFloatDust.material.opacity = .56 * maxFloat;
+      floatDustPositions.needsUpdate = true;
+    }
+  }
+
   function treeChargeAt(y, exploreAge) {
     if (exploreAge < 0 || exploreAge > .90) return 0;
     const fromTop = clamp((7.45 - y) / 7.35, 0, 1);
@@ -2700,37 +2783,35 @@ function createWinterScene(THREE, renderer) {
       * (1 - smoothstep(exploreAge, waveAt + .06, waveAt + .30));
   }
 
-  function treePresenceAt(x, y, z, exploreAge, reformAge) {
+  function treePresenceAt(x, y, z, exploreAge) {
     if (exploreAge < 0) return 1;
     const irregularity = .10 * Math.sin(x * 5.7 + z * 4.3 + y * 1.4);
     const fromTop = clamp((7.45 - y) / 7.35, 0, 1);
     const detachAt = Math.max(0, .26 + fromTop * .56 + irregularity);
     const gone = smoothstep(exploreAge, detachAt - .02, detachAt + .20);
-    let back = 0;
-    if (reformAge >= 0) {
-      const fromBottom = clamp((y - .10) / 7.35, 0, 1);
-      const reformAt = 2.92 + fromBottom * .52 + irregularity * .7;
-      back = smoothstep(reformAge, reformAt, reformAt + .30);
-    }
-    return clamp(1 - gone + back, 0, 1);
+    return clamp(1 - gone, 0, 1);
   }
 
   function applyTreeDissolve(exploreAge, reformAge) {
     treeDissolve.explore.value = exploreAge;
-    treeDissolve.reform.value = reformAge;
-    const fullyDissolved = exploreAge > 1.18 && (reformAge < 0 || reformAge < 2.78);
+    // Keep the solid tree dissolved once it transforms into the rotating particle tree.
+    treeDissolve.reform.value = -1;
+    const fullyDissolved = exploreAge > 1.18;
     foliageMesh.visible = bark.visible = !fullyDissolved;
 
     const goneAvg = exploreAge < 0 ? 0 : smoothstep(exploreAge, .28, 1.05);
-    const backAvg = reformAge < 0 ? 0 : smoothstep(reformAge, 2.92, 3.68);
-    const avgPresence = clamp(1 - goneAvg + backAvg, 0, 1);
+    const avgPresence = clamp(1 - goneAvg, 0, 1);
     wireMaterial.opacity = .075 * avgPresence;
     wireLine.visible = avgPresence > .001;
-    groundLight.value = lerp(.45, 1, avgPresence);
+    // Deepen the winter night backdrop & snow clearing behind the particles so their glow stands out vividly.
+    const nightDim = exploreAge < 0 ? 0 : smoothstep(exploreAge, .35, 1.95);
+    nightLight.value = lerp(1, .42, nightDim);
+    groundLight.value = lerp(1, .34, nightDim);
+    snowUniforms.brightness.value = lerp(.96, .62, nightDim);
 
     let anyBulb = false;
     glows.forEach(({position}, i) => {
-      const p = treePresenceAt(position.x, position.y, position.z, exploreAge, reformAge);
+      const p = treePresenceAt(position.x, position.y, position.z, exploreAge);
       const charge = treeChargeAt(position.y, exploreAge);
       if (p > .001) anyBulb = true;
       filament.setX(i, p * (1 + .75 * charge));
@@ -2744,7 +2825,7 @@ function createWinterScene(THREE, renderer) {
 
     for (const {index, ornament, material, capGold, cord, glow} of ornaments) {
       const pos = ornament.children[0].position;
-      const p = treePresenceAt(pos.x, pos.y, pos.z, exploreAge, reformAge);
+      const p = treePresenceAt(pos.x, pos.y, pos.z, exploreAge);
       const charge = treeChargeAt(pos.y, exploreAge);
       ornament.visible = p > .001;
       material.opacity = p;
@@ -2757,8 +2838,7 @@ function createWinterScene(THREE, renderer) {
     glowLevels.needsUpdate = true;
 
     const starGone = exploreAge < 0 ? 0 : smoothstep(exploreAge, .24, .44);
-    const starBack = reformAge < 0 ? 0 : smoothstep(reformAge, 3.38, 3.78);
-    const starPresence = clamp(1 - starGone + starBack, 0, 1);
+    const starPresence = clamp(1 - starGone, 0, 1);
     const tapFlash = exploreAge < 0 ? 0 : smoothstep(exploreAge, 0, .08) * (1 - smoothstep(exploreAge, .14, .42));
     star.visible = starPresence > .001;
     starMaterial.opacity = starPresence;
@@ -2769,21 +2849,46 @@ function createWinterScene(THREE, renderer) {
     starLight.intensity = .55 * starPresence + .85 * tapFlash;
   }
 
+  function computeParticleTreeDims() {
+    const distance = camera.position.distanceTo(target);
+    const visibleHeight = 2 * distance * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
+    const visibleWidth = visibleHeight * camera.aspect;
+    // Place base cleanly on the snow clearing and grow the reformed tree to ~2/3 of viewport height with zero camera zoom.
+    const baseY = .12;
+    const yTopSafe = target.y + (screenCenterY - .12) * visibleHeight;
+    const height = Math.max(7.2, Math.min(yTopSafe - baseY, (2 / 3) * visibleHeight));
+    const radius = Math.min(height * .355, visibleWidth * .38);
+    return {baseY, height, radius};
+  }
+
+  function updateGiftOrbitTargets(dims) {
+    for (const entry of gifts) {
+      const crownR = dims.radius * Math.pow(Math.max(0, 1 - .94 * entry.hFrac), .89);
+      const r = crownR + entry.orbitPad;
+      entry.floatX = Math.cos(entry.orbitAngle) * r;
+      entry.floatY = dims.baseY + (.03 + .86 * entry.hFrac) * dims.height;
+      entry.floatZ = Math.sin(entry.orbitAngle) * r;
+    }
+  }
+
   function beginStarShow(source) {
     if (!sceneReady || reading || starShowPhase !== 'idle') return;
-    if (motion.matches) {
-      startGift(source);
-      return;
+    if (paused) {
+      paused = false;
+      updatePause();
     }
     if (giftOpen) returnLetter();
     for (const entry of activeLights) poseGlobe(entry, 0, 0);
     activeLights.clear();
     touchLight.intensity = 0;
     starFocus = source;
-    starShow.launch(camera, camera.position.distanceTo(target));
+    const dims = computeParticleTreeDims();
+    updateGiftOrbitTargets(dims);
+    starShow.launch(camera, camera.position.distanceTo(target), dims);
     starShowPhase = 'exploring';
     exploreTime = 0;
     reformTime = -1;
+    updateFloatingGifts(0, 0);
     applyTreeDissolve(0, -1);
     starAction.setAttribute('aria-disabled', 'true');
     giftAction.hidden = true;
@@ -2795,7 +2900,6 @@ function createWinterScene(THREE, renderer) {
     if (starShowPhase !== 'exploring') return;
     starShowPhase = 'reforming';
     reformTime = initialOffset;
-    starShow.prepareReform(camera, camera.position.distanceTo(target));
     needsRender = true;
   }
 
@@ -2803,7 +2907,8 @@ function createWinterScene(THREE, renderer) {
     starShowPhase = 'idle';
     exploreTime = -1;
     reformTime = -1;
-    starShow.display(-1, -1);
+    updateFloatingGifts(0, -1, true);
+    starShow.display(-1, -1, 0);
     applyTreeDissolve(-1, -1);
     if (sceneReady) lightTree();
     card.style.removeProperty('--star-greeting');
@@ -2830,37 +2935,23 @@ function createWinterScene(THREE, renderer) {
     }
     if (!ready) return changed;
     if (starShowPhase !== 'idle') {
-      exploreTime += delta;
+      const step = paused ? 0 : delta;
+      exploreTime += step;
       cursorState.idleTime += delta;
       if (starShowPhase === 'exploring') {
-        if (motion.matches) {
-          endStarShow();
-          startGift(starFocus);
-          giftAction.hidden = false;
-        } else if (exploreTime >= autoReformAt) {
+        if (exploreTime >= autoReformAt) {
           beginReform(exploreTime - autoReformAt);
-          applyTreeDissolve(exploreTime, reformTime);
-          const greetingFade = starShow.display(exploreTime, reformTime);
-          card.style.setProperty('--star-greeting', String(Math.max(0, 1 - greetingFade)));
-        } else {
-          applyTreeDissolve(exploreTime, -1);
-          const greetingFade = starShow.display(exploreTime, -1);
-          card.style.setProperty('--star-greeting', String(Math.max(0, 1 - greetingFade)));
         }
       } else if (starShowPhase === 'reforming') {
-        const previous = reformTime;
-        reformTime = motion.matches ? reformDuration : Math.min(reformDuration, reformTime + delta);
-        if (previous < stardustOpensGift && reformTime >= stardustOpensGift) startGift(starFocus);
-        if (reformTime >= reformDuration) {
-          endStarShow();
-          giftAction.hidden = false;
-        } else {
-          applyTreeDissolve(exploreTime, reformTime);
-          const greetingFade = starShow.display(exploreTime, reformTime);
-          card.style.setProperty('--star-greeting', String(Math.max(0, 1 - greetingFade)));
-        }
+        reformTime += step;
+        const spinRamp = motion.matches ? 0 : smoothstep(reformTime, .15, 1.35);
+        carouselAngle += particleSpinSpeed * spinRamp * step;
       }
-      changed = true;
+      updateFloatingGifts(carouselAngle, exploreTime);
+      applyTreeDissolve(exploreTime, reformTime);
+      const greetingDip = starShow.display(exploreTime, reformTime, carouselAngle);
+      card.style.setProperty('--star-greeting', String(Math.max(0, 1 - greetingDip)));
+      changed = !paused;
     }
     if (hintTime > 0) {
       hintTime = Math.max(0, hintTime - delta);
@@ -3066,6 +3157,7 @@ function createWinterScene(THREE, renderer) {
       // The camera fits the tree between the greeting and controls on short screens.
       baseDistance = Math.max(9.5 / aspect, 12.4 * viewportHeight / freeHeight);
     }
+    screenCenterY = centerY;
     camera.aspect = aspect;
     camera.setViewOffset(viewportWidth, viewportHeight, viewportWidth * (.5 - centerX), viewportHeight * (.5 - centerY), viewportWidth, viewportHeight);
     camera.updateProjectionMatrix();
