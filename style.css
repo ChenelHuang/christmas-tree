@@ -105,6 +105,7 @@ h1 em {
 .scene-pending .forest, .scene-pending .greeting,
 .scene-pending .frame, .scene-pending .scene-tools { opacity: 0; }
 .dream-sequence .frame { opacity: var(--frame-light); }
+.dream-sequence .greeting { opacity: var(--star-greeting, 1); }
 .dream-sequence .scene-tools { opacity: var(--frame-light); }
 .dream-sequence .scene-tools:focus-within { opacity: 1; }
 .dream-sequence .eyebrow { opacity: var(--greeting-light); }
