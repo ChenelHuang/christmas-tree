@@ -2371,6 +2371,103 @@ function createWinterScene(THREE, renderer) {
   wishMeteor.frustumCulled = false;
   wishMeteor.renderOrder = -3.8;
   scene.add(wishMeteor);
+
+  // Hidden 7-star Celestial Crown constellation in the upper aurora sky (illuminates on 7/7 gift collection).
+  const constellationGroup = new THREE.Group();
+  constellationGroup.name = 'Hidden crown constellation';
+  const crownCoords = [
+    [-.105, .086], // 0: far-left base
+    [-.122, .126], // 1: left spire
+    [-.050, .100], // 2: inner-left valley
+    [ .000, .142], // 3: central zenith star
+    [ .050, .100], // 4: inner-right valley
+    [ .122, .126], // 5: right spire
+    [ .105, .086], // 6: far-right base
+  ];
+  const crownPoints = crownCoords.map(([yaw, elev]) => {
+    const r = 205;
+    const ce = Math.cos(elev);
+    return new THREE.Vector3(Math.sin(yaw) * ce * r, Math.sin(elev) * r, -Math.cos(yaw) * ce * r);
+  });
+  const crownEdges = [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6], [0, 2], [2, 4], [4, 6]];
+  const edgePositions = [];
+  const edgeProgress = [];
+  crownEdges.forEach(([a, b], idx) => {
+    const pa = crownPoints[a];
+    const pb = crownPoints[b];
+    const p0 = idx / crownEdges.length;
+    const p1 = (idx + 1) / crownEdges.length;
+    edgePositions.push(pa.x, pa.y, pa.z, pb.x, pb.y, pb.z);
+    edgeProgress.push(p0, p1);
+  });
+  const constellationUniforms = {
+    reveal: {value: 0},
+    draw: {value: 0},
+    time: skyUniforms.time,
+    density: skyUniforms.density,
+  };
+  const crownLineGeo = new THREE.BufferGeometry();
+  crownLineGeo.setAttribute('position', new THREE.Float32BufferAttribute(edgePositions, 3));
+  crownLineGeo.setAttribute('progress', new THREE.Float32BufferAttribute(edgeProgress, 1));
+  const crownLines = new THREE.LineSegments(crownLineGeo, new THREE.ShaderMaterial({
+    uniforms: constellationUniforms, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    vertexShader: `
+      attribute float progress;
+      varying float vProg;
+      void main() {
+        vProg = progress;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float reveal, draw, time;
+      varying float vProg;
+      void main() {
+        float traced = 1.0 - smoothstep(draw - .06, draw + .02, vProg);
+        float shimmer = .78 + .22 * sin(time * 2.6 + vProg * 14.0);
+        vec3 color = mix(vec3(.82, .91, 1.0), vec3(1.0, .92, .72), .68);
+        gl_FragColor = vec4(color, reveal * traced * shimmer * .72);
+      }
+    `,
+  }));
+  crownLines.frustumCulled = false;
+  crownLines.renderOrder = -4.2;
+
+  const crownStarGeo = new THREE.BufferGeometry().setFromPoints(crownPoints);
+  crownStarGeo.setAttribute('starSeed', new THREE.Float32BufferAttribute(
+    crownPoints.map((_, i) => i / (crownPoints.length - 1)), 1
+  ));
+  const crownStars = new THREE.Points(crownStarGeo, new THREE.ShaderMaterial({
+    uniforms: constellationUniforms, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    vertexShader: `
+      uniform float reveal, time, density;
+      attribute float starSeed;
+      varying float vAlpha, vBright;
+      void main() {
+        float pulse = .82 + .18 * sin(time * 2.2 + starSeed * 19.0);
+        vBright = reveal;
+        gl_PointSize = density * mix(3.4, 14.5, reveal) * pulse;
+        vAlpha = mix(.28, 1.0, reveal) * pulse;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      varying float vAlpha, vBright;
+      void main() {
+        vec2 p = abs(gl_PointCoord * 2.0 - 1.0);
+        float r = length(p);
+        float core = exp(-5.0 * r * r) * (1.0 - smoothstep(.60, 1.0, r));
+        float rays = exp(-15.0 * min(p.x, p.y)) * (1.0 - smoothstep(.12, 1.0, r)) * (.35 + .65 * vBright);
+        vec3 color = mix(vec3(.88, .94, 1.0), vec3(1.0, .93, .74), .55 + .35 * vBright);
+        gl_FragColor = vec4(color, min(1.0, core + .72 * rays) * vAlpha);
+      }
+    `,
+  }));
+  crownStars.frustumCulled = false;
+  crownStars.renderOrder = -4.1;
+  constellationGroup.add(crownLines, crownStars);
+  constellationGroup.rotation.y = home.azimuth;
+  scene.add(constellationGroup);
   const groundLight = {value: 0};
   const gifts = [];
   const giftShadows = [];
@@ -2863,31 +2960,40 @@ function createWinterScene(THREE, renderer) {
   snowGeometry.setAttribute('crystalDetail', new THREE.BufferAttribute(snowCrystals, 1));
   const snowUniforms = {time: {value: 0}, focalPixels: {value: 1}, crystal: {value: new THREE.CanvasTexture(snowTexture)},
     brightness: {value: 0}, focusDistance: {value: 15}, treeWarmth: {value: 0},
+    flurry: {value: 0}, flurrySpin: {value: 0},
     warmTint: {value: new THREE.Color().setRGB(1.0, .89, .70)}};
   const snowMaterial = new THREE.ShaderMaterial({
     uniforms: snowUniforms, transparent: true, depthWrite: false,
     vertexShader: `
-      uniform float time, focalPixels, brightness, focusDistance, treeWarmth;
+      uniform float time, focalPixels, brightness, focusDistance, treeWarmth, flurry, flurrySpin;
       attribute float diameter, phase, speed, crystalDetail;
       varying float spin, strength, softness, crystalShape, warmGlow;
       void main() {
         vec3 point = position;
-        point.y = mod(point.y + .16 - time * speed, 14.0) - .16;
+        float fallRate = speed + flurry * .28;
+        point.y = mod(point.y + .16 - time * speed - flurrySpin * .35, 14.0) - .16;
         float breeze = .38 * sin(time * .25 + point.y * .21);
         point.x += breeze + sin(time * .37 + phase + point.y * .39) * (.16 + speed * .42);
         point.z += .17 * cos(time * .28 + phase + point.y * .24);
+        // Crystal snow-globe golden vortex swirl when triggered via Space / triple-tap snow / phone shake.
+        float vortex = flurrySpin * (.55 + .45 * speed);
+        mat2 swirlM = mat2(cos(vortex), -sin(vortex), sin(vortex), cos(vortex));
+        point.xz = swirlM * point.xz;
+        point.x += flurry * .95 * sin(time * 2.4 + phase + point.y * .65);
+        point.z += flurry * .95 * cos(time * 2.1 + phase * 1.3 + point.y * .55);
+        point.y += flurry * .42 * sin(time * 2.8 + phase);
         vec4 eye = modelViewMatrix * vec4(point, 1.0);
-        float size = clamp(focalPixels * diameter / max(.5, -eye.z), 1.05, 34.0);
+        float size = clamp(focalPixels * diameter * (1.0 + .22 * flurry) / max(.5, -eye.z), 1.05, 36.0);
         gl_PointSize = size;
-        spin = phase + time * (.065 + speed * .16);
+        spin = phase + time * (.065 + speed * .16) + flurrySpin * 1.4;
         crystalShape = crystalDetail * smoothstep(6.5, 12.0, size);
         float depthRatio = -eye.z / focusDistance;
         softness = max(1.0 - smoothstep(.36, .83, depthRatio), .82 * smoothstep(1.12, 1.82, depthRatio));
-        // Snowflakes drifting close to the luminous Christmas tree catch a subtle warm champagne glow.
+        // Snowflakes drifting close to the luminous Christmas tree (or caught in snow-globe flurry) catch warm champagne glow.
         vec3 toTree = vec3(point.x, (point.y - 4.1) * .54, point.z);
-        warmGlow = exp(-dot(toTree, toTree) * .058) * treeWarmth;
+        warmGlow = clamp(exp(-dot(toTree, toTree) * .058) * treeWarmth + flurry * .88, 0.0, 1.0);
         strength = (.35 + .29 * sin(phase * 3.0)) * smoothstep(.55, 1.7, -eye.z)
-          * (1.0 - smoothstep(1.48, 2.1, depthRatio)) * brightness * (1.0 + .24 * warmGlow);
+          * (1.0 - smoothstep(1.48, 2.1, depthRatio)) * brightness * (1.0 + .24 * warmGlow + .48 * flurry);
         strength *= smoothstep(-.16, .28, point.y) * (1.0 - smoothstep(13.2, 13.84, point.y));
         gl_Position = projectionMatrix * eye;
       }
@@ -3384,7 +3490,16 @@ function createWinterScene(THREE, renderer) {
   let hoveredGiftIndex = -1;
   let cameraIdleTime = 0;
   let driftBlend = 0;
+  let flurryAge = -1;
+  let flurrySpin = 0;
+  let lastShakeAt = 0;
+  let nightNotePending = -1;
+  const isLateNight = (() => {
+    const h = new Date().getHours();
+    return h >= 23 || h < 3 || new URLSearchParams(window.location.search).get('night') === '1';
+  })();
   const lastSkyTap = {time: 0, x: 0, y: 0};
+  const snowTap = {count: 0, time: 0, x: 0, y: 0};
   const wishCamRight = new THREE.Vector3();
   const wishCamUp = new THREE.Vector3();
   const wishStartVec = new THREE.Vector3();
@@ -3600,9 +3715,15 @@ function createWinterScene(THREE, renderer) {
     }
   }
 
+  function triggerSnowFlurry() {
+    flurryAge = 0;
+    needsRender = true;
+  }
+
   function triggerCollectorFinale() {
     finalePending = -1;
     finaleAge = 0;
+    constellationGroup.rotation.y = view.azimuth;
     triggerWishShower();
     needsRender = true;
   }
@@ -3998,6 +4119,8 @@ function createWinterScene(THREE, renderer) {
     returnTargetAngle = Math.round(carouselAngle / TAU) * TAU;
     finalePending = -1;
     finaleAge = -1;
+    constellationUniforms.reveal.value = 0;
+    constellationUniforms.draw.value = 0;
     hoveredGiftIndex = -1;
     canvas.style.cursor = '';
     hideWhisper();
@@ -4012,6 +4135,8 @@ function createWinterScene(THREE, renderer) {
     returnTime = -1;
     finalePending = -1;
     finaleAge = -1;
+    constellationUniforms.reveal.value = 0;
+    constellationUniforms.draw.value = 0;
     hoveredGiftIndex = -1;
     canvas.style.cursor = '';
     hideWhisper();
@@ -4059,9 +4184,21 @@ function createWinterScene(THREE, renderer) {
       sceneReady = ready;
       giftAction.hidden = starAction.hidden = !ready;
       syncModeButton();
-      if (ready) setHint('轻点树顶星星，开启惊喜', 5.4);
+      if (ready) {
+        setHint('轻点树顶星星，开启惊喜', 5.2);
+        if (isLateNight) nightNotePending = 5.6;
+      }
     }
     if (!ready) return changed;
+    if (nightNotePending >= 0) {
+      nightNotePending -= delta;
+      if (nightNotePending <= 0) {
+        nightNotePending = -1;
+        if (!pureView && !reading && whisperStage === 'idle') {
+          setHint('夜深了，陳菓早点休息，明天继续加油 ✧', 6.8);
+        }
+      }
+    }
     if (starShowPhase !== 'idle') {
       const step = paused ? 0 : delta;
       exploreTime += step;
@@ -4086,7 +4223,13 @@ function createWinterScene(THREE, renderer) {
         }
         if (finaleAge >= 0) {
           finaleAge += step;
-          if (finaleAge > 7.4) finaleAge = -1;
+          constellationUniforms.reveal.value = smoothstep(finaleAge, .22, 1.05) * (1 - smoothstep(finaleAge, 5.5, 7.3));
+          constellationUniforms.draw.value = smoothstep(finaleAge, .52, 2.40);
+          if (finaleAge > 7.4) {
+            finaleAge = -1;
+            constellationUniforms.reveal.value = 0;
+            constellationUniforms.draw.value = 0;
+          }
         }
       } else if (starShowPhase === 'returning') {
         returnTime += step;
@@ -4215,8 +4358,23 @@ function createWinterScene(THREE, renderer) {
   }
 
   function maybeWishSkyTap(clientX, clientY, ndcX, ndcY, bounds) {
-    if (ndcY <= -.25) return;
     const now = performance.now();
+    if (ndcY <= -.25) {
+      // Triple-tapping the lower snow clearing shakes the crystal snow globe!
+      if (now - snowTap.time < 750 && Math.hypot(clientX - snowTap.x, clientY - snowTap.y) < 60) {
+        snowTap.count += 1;
+      } else {
+        snowTap.count = 1;
+      }
+      snowTap.time = now;
+      snowTap.x = clientX;
+      snowTap.y = clientY;
+      if (snowTap.count >= 3) {
+        snowTap.count = 0;
+        triggerSnowFlurry();
+      }
+      return;
+    }
     if (now - lastSkyTap.time < 380 && Math.hypot(clientX - lastSkyTap.x, clientY - lastSkyTap.y) < 36) {
       lastSkyTap.time = 0;
       triggerWishMeteor(ndcX, ndcY);
@@ -4427,6 +4585,7 @@ function createWinterScene(THREE, renderer) {
       Math.cos(az) * horizontal
     );
     camera.lookAt(target);
+    constellationGroup.position.copy(camera.position);
     snowUniforms.focusDistance.value = distance;
   }
 
@@ -4588,6 +4747,24 @@ function createWinterScene(THREE, renderer) {
   });
   window.addEventListener('keydown', event => {
     if (event.key === 'Escape' && pureView) setPureView(false);
+    if (event.key === ' ' && sceneReady && !reading && !giftDialog.open && !pureView) {
+      const tag = document.activeElement && document.activeElement.tagName;
+      if (tag !== 'BUTTON' && tag !== 'INPUT' && tag !== 'TEXTAREA') {
+        event.preventDefault();
+        triggerSnowFlurry();
+      }
+    }
+  });
+  window.addEventListener('devicemotion', event => {
+    if (!sceneReady || paused || motion.matches) return;
+    const acc = event.accelerationIncludingGravity || event.acceleration;
+    if (!acc) return;
+    const mag = Math.hypot(acc.x || 0, acc.y || 0, acc.z || 0);
+    const now = performance.now();
+    if (mag > 22 && now - lastShakeAt > 4500) {
+      lastShakeAt = now;
+      triggerSnowFlurry();
+    }
   });
   resetButton.addEventListener('click', reset);
   new ResizeObserver(resize).observe(canvas);
@@ -4612,6 +4789,11 @@ function createWinterScene(THREE, renderer) {
     sceneReady = false;
     cameraIdleTime = 0;
     driftBlend = 0;
+    flurryAge = -1;
+    snowUniforms.flurry.value = 0;
+    nightNotePending = -1;
+    constellationUniforms.reveal.value = 0;
+    constellationUniforms.draw.value = 0;
     hoveredGiftIndex = -1;
     canvas.style.cursor = '';
     wishBursts.length = 0;
@@ -4652,6 +4834,17 @@ function createWinterScene(THREE, renderer) {
       meteorUniforms.time.value = time;
       meteorUniforms.enabled.value = sceneReady && !motion.matches ? 1 : 0;
       wishMeteorUniforms.wishClock.value = time;
+      if (flurryAge >= 0) {
+        flurryAge += delta;
+        const f = smoothstep(flurryAge, 0, .45) * (1 - smoothstep(flurryAge, 2.1, 4.6));
+        snowUniforms.flurry.value = f;
+        flurrySpin += f * 1.85 * delta;
+        snowUniforms.flurrySpin.value = flurrySpin;
+        if (flurryAge > 4.65) {
+          flurryAge = -1;
+          snowUniforms.flurry.value = 0;
+        }
+      }
       if (sceneReady && pointers.size === 0) cameraIdleTime += delta;
       const driftTarget = (!sceneReady || motion.matches || pointers.size > 0)
         ? 0 : smoothstep(cameraIdleTime, 1.2, 4.0);
