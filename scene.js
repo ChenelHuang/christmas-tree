@@ -3114,6 +3114,7 @@ function createWinterScene(THREE, renderer) {
   const starScreen = new THREE.Vector3();
   const giftOriginVec = new THREE.Vector3();
   const wishBursts = [];
+  const ornamentSparks = [];
   let whisperTrail = null;
   let dustDrawn = false;
   function drawStarDust(delta = 0) {
@@ -3127,9 +3128,21 @@ function createWinterScene(THREE, renderer) {
       if (!paused) wishBursts[i].age += delta;
       if (wishBursts[i].age >= .46) wishBursts.splice(i, 1);
     }
+    for (let i = ornamentSparks.length - 1; i >= 0; i--) {
+      const s = ornamentSparks[i];
+      if (!paused) {
+        s.age += delta;
+        s.x += s.vx * delta;
+        s.y += s.vy * delta;
+        s.vx *= Math.exp(-2.4 * delta);
+        s.vy = s.vy * Math.exp(-2.0 * delta) - 10 * delta;
+      }
+      if (s.age >= s.life) ornamentSparks.splice(i, 1);
+    }
     const hasWhisperDust = Boolean(whisperTrail && whisperTrail.age >= .10);
     const hasWishBursts = wishBursts.length > 0;
-    if (!hasOpeningDust && !hasWhisperDust && !hasWishBursts) {
+    const hasOrnamentSparks = ornamentSparks.length > 0;
+    if (!hasOpeningDust && !hasWhisperDust && !hasWishBursts && !hasOrnamentSparks) {
       if (dustDrawn) inkCtx.clearRect(0, 0, viewportWidth, viewportHeight);
       dustDrawn = false;
       return;
@@ -3205,6 +3218,17 @@ function createWinterScene(THREE, renderer) {
         inkCtx.lineTo(diag, -diag);
         inkCtx.stroke();
         inkCtx.restore();
+      }
+    }
+    if (hasOrnamentSparks) {
+      for (const s of ornamentSparks) {
+        const p = clamp(s.age / s.life, 0, 1);
+        const fade = smoothstep(p, 0, .14) * (1 - smoothstep(p, .45, 1));
+        if (fade <= .005) continue;
+        const twinkle = .72 + .28 * Math.sin(s.age * 16 + s.phase);
+        const r = s.size * (1 - .32 * p);
+        inkCtx.globalAlpha = fade * twinkle * .92;
+        inkCtx.drawImage(dustOrb, s.x - r, s.y - r, 2 * r, 2 * r);
       }
     }
     inkCtx.globalAlpha = 1;
@@ -3599,6 +3623,28 @@ function createWinterScene(THREE, renderer) {
     entry.tapAge = 0;
     latestLight = entry;
     activeLights.add(entry);
+    if (!motion.matches && viewportWidth && viewportHeight) {
+      entry.ornament.children[0].getWorldPosition(worldPoint);
+      starScreen.copy(worldPoint).project(camera);
+      if (Math.abs(starScreen.z) < 1) {
+        const sx = (starScreen.x * .5 + .5) * viewportWidth;
+        const sy = (.5 - starScreen.y * .5) * viewportHeight;
+        for (let k = 0; k < 7; k++) {
+          const ang = (k / 7) * TAU + (Math.random() - .5) * .65;
+          const speed = 24 + Math.random() * 44;
+          ornamentSparks.push({
+            x: sx + Math.cos(ang) * 4,
+            y: sy + Math.sin(ang) * 4,
+            vx: Math.cos(ang) * speed,
+            vy: Math.sin(ang) * speed - 18,
+            age: 0,
+            life: .64 + Math.random() * .34,
+            size: 5.5 + Math.random() * 5.0,
+            phase: Math.random() * TAU,
+          });
+        }
+      }
+    }
     needsRender = true;
   }
 
@@ -4506,6 +4552,19 @@ function createWinterScene(THREE, renderer) {
   for (const name of ['pointercancel', 'lostpointercapture']) {
     canvas.addEventListener(name, event => pointers.delete(event.pointerId));
   }
+  // Prevent iOS Safari accidental double-tap / pinch page zoom while tapping sky meteors or zooming the 3D scene.
+  let lastTouchEndAt = 0;
+  canvas.addEventListener('touchend', event => {
+    const now = performance.now();
+    if (event.touches.length === 0 && now - lastTouchEndAt < 340) {
+      event.preventDefault();
+    }
+    lastTouchEndAt = now;
+  }, {passive: false});
+  canvas.addEventListener('dblclick', event => event.preventDefault());
+  for (const name of ['gesturestart', 'gesturechange']) {
+    canvas.addEventListener(name, event => event.preventDefault(), {passive: false});
+  }
   canvas.addEventListener('wheel', event => {
     event.preventDefault();
     const units = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? viewportHeight : 1;
@@ -4556,6 +4615,7 @@ function createWinterScene(THREE, renderer) {
     hoveredGiftIndex = -1;
     canvas.style.cursor = '';
     wishBursts.length = 0;
+    ornamentSparks.length = 0;
     discoveredGifts.clear();
     finaleTriggered = false;
     finalePending = -1;

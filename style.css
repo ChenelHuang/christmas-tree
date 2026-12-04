@@ -17,6 +17,7 @@
 }
 
 *, *::before, *::after { box-sizing: border-box; }
+html, body, main { touch-action: manipulation; overscroll-behavior: none; -webkit-text-size-adjust: 100%; }
 body { margin: 0; }
 main {
   position: relative;
@@ -30,7 +31,14 @@ main {
 }
 
 .forest, .scene { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
-.scene { cursor: grab; touch-action: none; outline: none; }
+.scene {
+  cursor: grab;
+  touch-action: none;
+  outline: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
 .scene:active { cursor: grabbing; }
 .scene:focus-visible { outline: 1px solid #e7ba8e; outline-offset: calc(-1 * var(--frame)); }
 
@@ -508,6 +516,38 @@ main[data-palette="3"] .gift-whisper {
 .pure-view .gift-whisper {
   opacity: 0 !important;
   pointer-events: none !important;
+}
+
+.pure-signature {
+  position: absolute;
+  left: 50%;
+  bottom: calc(var(--frame) + 1.05rem + env(safe-area-inset-bottom));
+  margin: 0;
+  transform: translate(-50%, 6px);
+  display: flex;
+  align-items: center;
+  gap: .48rem;
+  color: #f4dec25c;
+  font-family: 'Kaiti SC', 'Kaiti TC', Georgia, serif;
+  font-size: .76rem;
+  letter-spacing: .16em;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity .8s ease, transform .8s ease;
+  z-index: 3;
+}
+.pure-signature span {
+  color: #e7ba8e6e;
+  font-size: .72rem;
+}
+.pure-signature em {
+  font-style: normal;
+  letter-spacing: .1em;
+}
+.pure-view .pure-signature {
+  opacity: 1;
+  transform: translate(-50%, 0);
 }
 
 .tap-hint {
