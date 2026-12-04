@@ -1062,18 +1062,20 @@ function addStarTreeShow(THREE, scene, focalPixels, topper, gift, treeSource) {
     }
   }
 
-  // Topper star particles sampled directly on the actual 3D bevelled star geometry.
+  // Topper star particles sampled directly on the actual 3D bevelled star geometry (crisp 5-pointed silhouette).
   const starCos = Math.cos(topper.rotation.y);
   const starSin = Math.sin(topper.rotation.y);
   const starBorder = treeSource.starBorder;
   for (let i = 0; i < 420; i++) {
     const index = i % starBorder.length;
     const amount = random();
-    const rayFill = i % 3 === 0 ? 1 : Math.sqrt(random());
+    // Place ~55% of particles right on the crisp 5-pointed outer edge and ~45% delicately inside the facets.
+    const onEdge = i % 9 < 5;
+    const rayFill = onEdge ? 1 : (.24 + .72 * Math.sqrt(random()));
     const a = starBorder[index], b = starBorder[(index + 1) % starBorder.length];
     const lx = (a.x + (b.x - a.x) * amount) * rayFill;
     const ly = (a.y + (b.y - a.y) * amount) * rayFill;
-    const lz = (random() - .5) * .26 * (1 - .45 * rayFill);
+    const lz = (random() - .5) * .20 * (1 - .55 * rayFill);
     const hx = topper.position.x + lx * starCos + lz * starSin;
     const hy = topper.position.y + ly;
     const hz = topper.position.z - lx * starSin + lz * starCos;
@@ -1083,12 +1085,14 @@ function addStarTreeShow(THREE, scene, focalPixels, topper, gift, treeSource) {
     const by = (ly / len) * starPop + .16;
     const bz = ((-lx * starSin + lz * starCos) / len) * starPop;
     // Place normalized star cleanly at the top [0.87..1.00] of the reformed tree.
-    const rx = (lx * starCos + lz * starSin) * .42;
-    const rz = (-lx * starSin + lz * starCos) * .42;
-    const ny = .935 + ly * .115;
-    particle(rx, ny, rz,
-      hx, hy, hz, bx, by, bz, 1.0, .86 + .10 * random(), .52 + .24 * random(),
-      .048 + .056 * random(), 3);
+    const rx = (lx * starCos + lz * starSin) * .43;
+    const rz = (-lx * starSin + lz * starCos) * .43;
+    const ny = .936 + ly * .118;
+    const starSize = onEdge ? .023 + .024 * random() : .026 + .022 * random();
+    const rTint = 1.0;
+    const gTint = onEdge ? .84 + .12 * random() : .70 + .14 * random();
+    const bTint = onEdge ? .46 + .20 * random() : .28 + .16 * random();
+    particle(rx, ny, rz, hx, hy, hz, bx, by, bz, rTint, gTint, bTint, starSize, 3);
   }
 
   // Soft outer bokeh orbs orbit softly around the rotating particle tree.
@@ -1237,10 +1241,11 @@ function addStarTreeShow(THREE, scene, focalPixels, topper, gift, treeSource) {
         float climbWave = isGarland * pow(.5 + .5 * sin(position.y * 18.0 - exploreAge * 2.5 + seed * 3.0), 4.0) * gather;
         strength = born * embedded * twinkle * mix(.76, 1.0, step(.5, kind)) * mix(1.0, 1.18, gather);
         strength *= (1.0 + .38 * detachPulse + .55 * wake + .45 * climbWave);
+        strength *= mix(1.0, .54, isTopper * gather);
         strength *= mix(1.0, .34 * (1.0 - .30 * gather), bokeh);
         strength *= mix(1.0, .62 * (.65 + .35 * sin(exploreAge * 1.4 + seed * 19.0)), isFloor);
         sparkle = clamp(step(.83, seed) * (1.0 - bokeh) * mix(.58, 1.0, step(.5, kind))
-          + isBauble * popFlash * .95 + wake * .65 + climbWave * .60 + isTopper * .30 * gather, 0.0, 1.0);
+          + isBauble * popFlash * .95 + wake * .65 + climbWave * .60 + isTopper * .22 * gather, 0.0, 1.0);
 
         // Rich volumetric palette: deep emerald inner core transitioning to champagne-frosted branch tips.
         float crownH = clamp((position.y - .03) / .86, 0.0, 1.0);
@@ -1251,9 +1256,11 @@ function addStarTreeShow(THREE, scene, focalPixels, topper, gift, treeSource) {
         vec3 pine = mix(deepPine, frostedTip, smoothstep(.42, 1.02, radialEdge));
         vec3 gold = mix(vec3(1.0, .64, .28), vec3(1.0, .95, .74), seed);
         gold = mix(gold, vec3(1.0, .97, .88), climbWave * .65);
+        vec3 starGold = mix(vec3(1.0, .66, .22), vec3(1.0, .92, .62), seed);
         vec3 floorGold = mix(vec3(1.0, .74, .42), vec3(1.0, .93, .76), seed);
         vec3 formed = mix(pine, gold, step(.5, kind));
         formed = mix(formed, mix(homeColor, vec3(1.0, .86, .74), .18), isBauble);
+        formed = mix(formed, starGold, isTopper);
         formed = mix(formed, floorGold, isFloor);
 
         vec3 seaTint = mix(homeColor, mix(homeColor, gold, mix(.34, .12, isBauble)), burst * (1.0 - gather));
@@ -2168,31 +2175,126 @@ function createWinterScene(THREE, renderer) {
   ground.position.y = -.09;
   scene.add(ground);
 
-  const wrapColors = [0x76233e, 0x4f2536, 0xc59b7f, 0x93565d, 0x573650];
+  // Crisp miniature gold-foil gift tags ("For 陳菓" and star seal) painted on offscreen canvases.
+  function makeGiftTagTexture(withName) {
+    const c = document.createElement('canvas');
+    c.width = 192;
+    c.height = 112;
+    const ctx = c.getContext('2d');
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    function draw() {
+      const grad = ctx.createLinearGradient(0, 0, 192, 112);
+      grad.addColorStop(0, '#fff7e8');
+      grad.addColorStop(1, '#ecd6b4');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, 192, 112);
+      ctx.strokeStyle = '#c59750';
+      ctx.lineWidth = 4;
+      ctx.strokeRect(10, 10, 172, 92);
+      // Tiny brass eyelet on the left end of the tag.
+      ctx.fillStyle = '#c59750';
+      ctx.beginPath();
+      ctx.arc(26, 56, 6, 0, TAU);
+      ctx.fill();
+      ctx.fillStyle = '#5c3c31';
+      ctx.beginPath();
+      ctx.arc(26, 56, 3, 0, TAU);
+      ctx.fill();
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      if (withName) {
+        ctx.fillStyle = '#b48340';
+        ctx.font = '600 18px "Helvetica Neue", Arial, sans-serif';
+        ctx.fillText('✧  FOR  ✧', 106, 36);
+        ctx.fillStyle = '#5a362c';
+        ctx.font = '400 38px "Kaiti TC", "Kaiti SC", "Songti SC", serif';
+        ctx.fillText('陳菓', 106, 73);
+      } else {
+        ctx.fillStyle = '#b48340';
+        ctx.font = '400 42px Georgia, serif';
+        ctx.fillText('✧', 106, 58);
+      }
+      tex.needsUpdate = true;
+    }
+    draw();
+    document.fonts.ready.then(draw);
+    return tex;
+  }
+  const namedTagMap = makeGiftTagTexture(true);
+  const starTagMap = makeGiftTagTexture(false);
+
+  const giftStyles = [
+    // [wrapColor, ribbonColor, pattern (0:velvet, 1:gold pinstripe, 2:gold micro-stars, 3:holiday tartan), tag ('none'|'name'|'star')]
+    [0x8b1d33, 0xf2c57c, 1, 'none'], // 0: Velvet Burgundy + Gold Pinstripes
+    [0xf0e2ce, 0x8e1b32, 2, 'name'], // 1: Cream Pearl Ivory + Gold Stars + "For 陳菓" Tag
+    [0x174539, 0xe8b86b, 3, 'star'], // 2: Deep Forest Emerald + Holiday Tartan + Star Tag
+    [0xc99c68, 0x7c1a30, 0, 'none'], // 3: Warm Champagne Satin + Deep Ruby Ribbon
+    [0x192b4c, 0xf0cc8e, 2, 'none'], // 4: Midnight Royal Navy + Gold Micro-Stars
+    [0x7d1c30, 0xebc078, 3, 'none'], // 5: Crimson Velvet + Holiday Tartan
+    [0xdfcbb8, 0x1b4d3e, 1, 'none'], // 6: Pearl Blush Champagne + Gold Pinstripes + Emerald Ribbon
+  ];
   let surprise;
-  function present(x, z, width, height, depth, rotation, color, ribbonColor, opens = false) {
+  function present(x, z, width, height, depth, rotation, opens = false) {
+    const giftIndex = gifts.length;
+    const [color, ribbonColor, pattern, tagKind] = giftStyles[giftIndex % giftStyles.length];
     const shadow = new THREE.Vector4(x, -z, Math.max(width, depth) * .74, 0);
     giftShadows.push(shadow);
     const gift = new THREE.Group();
     gift.name = 'Gift box';
     gift.position.set(x, -.065, z);
     gift.rotation.y = rotation;
-    const wrapping = new THREE.MeshStandardMaterial({color, roughness: .83});
+    const wrapping = new THREE.MeshStandardMaterial({
+      color,
+      roughness: pattern === 0 ? .60 : .70,
+      metalness: pattern === 0 ? .12 : .06,
+      envMap: reflectionTexture,
+      envMapIntensity: .42,
+    });
     wrapping.onBeforeCompile = shader => {
       shader.vertexShader = 'varying vec3 paperPoint;\n' + shader.vertexShader.replace(
         '#include <begin_vertex>', '#include <begin_vertex>\npaperPoint = position;');
-      shader.fragmentShader = 'varying vec3 paperPoint;\n' + shader.fragmentShader.replace('#include <color_fragment>', `
+      shader.fragmentShader = `varying vec3 paperPoint;\n` + shader.fragmentShader.replace('#include <color_fragment>', `
         #include <color_fragment>
         vec3 fibers = paperPoint * vec3(43.0, 92.0, 47.0);
         float footprint = max(length(dFdx(fibers)), length(dFdy(fibers)));
         float detail = 1.0 - smoothstep(.68, 1.95, footprint);
         float grain = fract(sin(dot(floor(fibers), vec3(12.9898, 44.41, 83.3))) * 43758.5453) - .5;
-        diffuseColor.rgb *= 1.0 + .14 * grain * detail;
+        diffuseColor.rgb *= 1.0 + .10 * grain * detail;
+
+        // Haute-couture procedural gift-wrap pattern (seamless across all faces & bevels).
+        vec2 patCoord = vec2(paperPoint.x + paperPoint.z, paperPoint.y);
+        vec3 foilGold = vec3(.95, .78, .44);
+        if (${pattern} == 1) {
+          // Fine gold-foil pinstripes.
+          float stripe = abs(fract((paperPoint.x + paperPoint.z) * 10.5) - .5);
+          float fw = max(fwidth((paperPoint.x + paperPoint.z) * 10.5), .015);
+          float line = 1.0 - smoothstep(.045 - fw, .045 + fw, stripe);
+          diffuseColor.rgb = mix(diffuseColor.rgb, foilGold, line * .52);
+        } else if (${pattern} == 2) {
+          // Delicate staggered gold-foil micro-stars / polka dots.
+          vec2 cellUV = patCoord * 9.2;
+          float row = floor(cellUV.y);
+          cellUV.x += mod(row, 2.0) * .5;
+          vec2 p = abs(fract(cellUV) - .5);
+          float starDot = (1.0 - smoothstep(.05, .13, length(p)))
+            + .65 * (1.0 - smoothstep(.018, .048, min(p.x, p.y))) * (1.0 - smoothstep(.08, .20, length(p)));
+          diffuseColor.rgb = mix(diffuseColor.rgb, foilGold, clamp(starDot, 0.0, 1.0) * .62);
+        } else if (${pattern} == 3) {
+          // Subtle festive tartan weave with hairline gold cross-threads.
+          float gx = abs(fract(patCoord.x * 5.2) - .5);
+          float gy = abs(fract(patCoord.y * 5.2) - .5);
+          float band = max(1.0 - smoothstep(.14, .18, gx), 1.0 - smoothstep(.14, .18, gy));
+          diffuseColor.rgb *= mix(1.0, .74, band * .55);
+          float hairX = 1.0 - smoothstep(.018, .038, abs(gx - .26));
+          float hairY = 1.0 - smoothstep(.018, .038, abs(gy - .26));
+          diffuseColor.rgb = mix(diffuseColor.rgb, foilGold, max(hairX, hairY) * .36);
+        }
       `);
     };
     const ribbon = new THREE.MeshStandardMaterial({
-      color: ribbonColor, roughness: .43, metalness: .29, envMap: reflectionTexture,
-      emissive: 0xaed1ff, emissiveIntensity: 0, side: THREE.DoubleSide,
+      color: ribbonColor, roughness: .32, metalness: .38, envMap: reflectionTexture, envMapIntensity: .85,
+      emissive: 0xffd7a3, emissiveIntensity: 0, side: THREE.DoubleSide,
     });
     function box(w, h, d, y, bevel, material) {
       const x = w / 2 - bevel;
@@ -2243,27 +2345,23 @@ function createWinterScene(THREE, renderer) {
       lidParts.push(box(width * .14, lidHeight * 1.07, depth * 1.044, lidY, .004, ribbon),
         box(width * 1.044, lidHeight * 1.07, depth * .16, lidY, .004, ribbon));
     }
-    const bowLoops = [];
-    const knotY = height * 1.037;
-    for (const side of [-1, 1]) {
-      const bow = new THREE.CubicBezierCurve3(
-        new THREE.Vector3(side * width * .02, knotY, -.014),
-        new THREE.Vector3(side * width * .52, height + width * .30, -.04),
-        new THREE.Vector3(side * width * .40, height + width * .018, .065),
-        new THREE.Vector3(side * width * .025, knotY - .007, .026)
-      );
+
+    // Helper to sweep a silky ribbon strip along any 3D Bezier curve.
+    function makeRibbonStrip(curve, widthScale, twistAmount, yaw = 0) {
       const positions = [], indices = [];
-      const segmentCount = 22;
+      const segmentCount = 24;
       const center = new THREE.Vector3();
       const tangent = new THREE.Vector3();
       const across = new THREE.Vector3();
       for (let step = 0; step <= segmentCount; step++) {
         const t = step / segmentCount;
-        bow.getPoint(t, center);
-        bow.getTangent(t, tangent);
-        across.set(0, 0, 1).addScaledVector(tangent, -tangent.z).normalize();
-        const twist = side * (.48 * Math.cos(Math.PI * t) + .24 * Math.sin(TAU * t));
-        const halfWidth = width * (.014 + .031 * Math.sin(Math.PI * t));
+        curve.getPoint(t, center);
+        curve.getTangent(t, tangent);
+        across.set(0, 0, 1).addScaledVector(tangent, -tangent.z);
+        if (across.lengthSq() < 1e-4) across.set(1, 0, 0);
+        across.normalize();
+        const twist = twistAmount * (.46 * Math.cos(Math.PI * t) + .22 * Math.sin(TAU * t));
+        const halfWidth = width * widthScale * (.38 + .82 * Math.sin(Math.PI * t));
         across.applyAxisAngle(tangent, twist).multiplyScalar(halfWidth);
         positions.push(center.x - across.x, center.y - across.y, center.z - across.z,
           center.x + across.x, center.y + across.y, center.z + across.z);
@@ -2272,20 +2370,86 @@ function createWinterScene(THREE, renderer) {
           indices.push(i - 2, i - 1, i, i - 1, i + 1, i);
         }
       }
-      const loop = new THREE.BufferGeometry();
-      loop.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-      loop.setIndex(indices);
-      loop.computeVertexNormals();
-      const fold = new THREE.Mesh(loop, ribbon);
-      gift.add(fold);
+      const geom = new THREE.BufferGeometry();
+      geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      geom.setIndex(indices);
+      geom.computeVertexNormals();
+      const mesh = new THREE.Mesh(geom, ribbon);
+      mesh.rotation.y = yaw;
+      gift.add(mesh);
+      return mesh;
+    }
+
+    // Sculptural 4-loop silk boutique bow + 2 gently curling ribbon tails.
+    const bowLoops = [];
+    const knotY = height * 1.037;
+    const span = Math.min(width, depth);
+    // Primary pair of wide silk loops.
+    for (const side of [-1, 1]) {
+      const mainLoop = new THREE.CubicBezierCurve3(
+        new THREE.Vector3(side * span * .02, knotY, -.012),
+        new THREE.Vector3(side * span * .54, height + span * .34, -.045),
+        new THREE.Vector3(side * span * .44, height + span * .02, .068),
+        new THREE.Vector3(side * span * .025, knotY - .007, .024)
+      );
+      const fold = makeRibbonStrip(mainLoop, .042, side, 0);
       bowLoops.push(fold);
       lidParts.push(fold);
     }
+    // Secondary diagonal pair of lofted silk loops for full 4-petal bouquet volume.
+    for (const side of [-1, 1]) {
+      const innerLoop = new THREE.CubicBezierCurve3(
+        new THREE.Vector3(side * span * .018, knotY + .004, -.010),
+        new THREE.Vector3(side * span * .40, height + span * .38, -.035),
+        new THREE.Vector3(side * span * .34, height + span * .06, .052),
+        new THREE.Vector3(side * span * .02, knotY - .004, .020)
+      );
+      const fold = makeRibbonStrip(innerLoop, .034, -side * .85, side * .64);
+      lidParts.push(fold);
+    }
+    // Two gracefully draped curling ribbon tails flowing across the lid.
+    for (const side of [-1, 1]) {
+      const tailCurve = new THREE.CubicBezierCurve3(
+        new THREE.Vector3(side * span * .02, knotY - .004, .016),
+        new THREE.Vector3(side * span * .18, knotY + span * .045, depth * .20),
+        new THREE.Vector3(side * span * .28, lidY + lidHeight * .54, depth * .36),
+        new THREE.Vector3(side * span * .35, lidY + lidHeight * .52, depth * .46)
+      );
+      const tailMesh = makeRibbonStrip(tailCurve, .028, side * .45, side * .18);
+      lidParts.push(tailMesh);
+    }
+
     const knot = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), ribbon);
-    knot.scale.set(width * .051, width * .026, width * .037);
-    knot.position.set(0, knotY, .005);
-    knot.rotation.z = rotation * .74;
+    knot.scale.set(span * .068, span * .038, span * .054);
+    knot.position.set(0, knotY + .004, .004);
+    knot.rotation.z = rotation * .65;
     gift.add(knot);
+
+    // Optional miniature cream & gold-foil gift tag ("For 陳菓" / star seal) tied to the bow.
+    let tagMaterial = null;
+    if (tagKind !== 'none') {
+      const tagMap = tagKind === 'name' ? namedTagMap : starTagMap;
+      tagMaterial = new THREE.MeshStandardMaterial({
+        map: tagMap, roughness: .58, metalness: .08, side: THREE.DoubleSide,
+      });
+      const tagW = Math.max(.17, span * .34);
+      const tagH = tagW * (112 / 192);
+      const tagMesh = new THREE.Mesh(new THREE.PlaneGeometry(tagW, tagH), tagMaterial);
+      const tagY = lidY + lidHeight * .5 + .009;
+      tagMesh.position.set(width * .18, tagY, depth * .24);
+      tagMesh.rotation.set(-Math.PI / 2 + .06, -.36, .08);
+      gift.add(tagMesh);
+      lidParts.push(tagMesh);
+      // Tiny gold string tying the tag to the center bow knot.
+      const stringGeo = new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3(0, knotY, .01),
+        new THREE.Vector3(width * .11, tagY + .005, depth * .21),
+      ]);
+      const tagString = new THREE.Line(stringGeo, new THREE.LineBasicMaterial({color: 0xd9b066}));
+      gift.add(tagString);
+      lidParts.push(tagString);
+    }
+
     if (opens) {
       const hinge = new THREE.Group();
       hinge.name = 'Surprise gift lid';
@@ -2312,10 +2476,9 @@ function createWinterScene(THREE, renderer) {
     const cornerGeometry = new THREE.BufferGeometry();
     cornerGeometry.setAttribute('position', new THREE.Float32BufferAttribute(corners, 3));
     const glint = new THREE.LineSegments(cornerGeometry, new THREE.LineBasicMaterial({
-      color: 0xcedfff, transparent: true, opacity: 0, depthWrite: false, toneMapped: false,
+      color: 0xffe2b2, transparent: true, opacity: 0, depthWrite: false, toneMapped: false,
     }));
     gift.add(glint);
-    const phase = THREE.MathUtils.euclideanModulo(Math.atan2(z, x) - wind.footAngle, TAU) / TAU;
     const orbitSpecs = [
       {angle: 2.45, hFrac: .17, pad: .48, tiltX: .20, tiltZ: -.22, spin: .24},
       {angle: 1.55, hFrac: .52, pad: .46, tiltX: -.22, tiltZ: .18, spin: -.30},
@@ -2325,26 +2488,27 @@ function createWinterScene(THREE, renderer) {
       {angle: -2.96, hFrac: .33, pad: .48, tiltX: -.18, tiltZ: .22, spin: .26},
       {angle: -1.12, hFrac: .63, pad: .44, tiltX: .24, tiltZ: .19, spin: -.34},
     ];
-    const spec = orbitSpecs[gifts.length] || orbitSpecs[0];
+    const spec = orbitSpecs[giftIndex] || orbitSpecs[0];
     gifts.push({
-      gift, wrapping, ribbon, glint, shadow,
+      gift, wrapping, ribbon, tagMaterial, glint, shadow,
       baseX: x, baseY: -.065, baseZ: z, baseRotY: rotation, baseShadowR: shadow.z,
       orbitAngle: spec.angle, hFrac: spec.hFrac, orbitPad: spec.pad,
       floatX: x, floatY: 1.5, floatZ: z,
       tiltX: spec.tiltX, tiltZ: spec.tiltZ, spinSpeed: spec.spin,
-      bobPhase: gifts.length * 1.73,
+      bobPhase: giftIndex * 1.73,
       width, height, depth,
-      arrival: wind.touchdown + .68 * phase,
+      dropHeight: 3.1 + .55 * (giftIndex % 3),
+      arrival: 1.45 + giftIndex * .24,
     });
     giftGroup.add(gift);
   }
-  present(-1.26, 1.19, .83, .51, .60, -.23, wrapColors[0], 0xf1be7c);
-  present(-.65, 1.84, .51, .32, .48, .29, wrapColors[2], 0x702541, true);
-  present(.89, 1.58, .98, .63, .72, .22, wrapColors[1], 0xe9b371);
-  present(1.58, .93, .51, .36, .48, -.42, wrapColors[3], 0xf0cf9d);
-  present(.07, .77, .71, .50, .61, -.31, wrapColors[4], 0xe8c295);
-  present(-1.87, .44, .61, .42, .54, .11, wrapColors[0], 0xe9af77);
-  present(1.72, .21, .49, .29, .44, .57, wrapColors[2], 0x782d49);
+  present(-1.26, 1.19, .83, .51, .60, -.23);
+  present(-.65, 1.84, .51, .32, .48, .29, true);
+  present(.89, 1.58, .98, .63, .72, .22);
+  present(1.58, .93, .51, .36, .48, -.42);
+  present(.07, .77, .71, .50, .61, -.31);
+  present(-1.87, .44, .61, .42, .54, .11);
+  present(1.72, .21, .49, .29, .44, .57);
 
   // Snow occupies a volume around the tree. A six-armed crystal is drawn once.
   const snowTexture = document.createElement('canvas');
@@ -2391,13 +2555,13 @@ function createWinterScene(THREE, renderer) {
   snowGeometry.setAttribute('speed', new THREE.BufferAttribute(snowSpeeds, 1));
   snowGeometry.setAttribute('crystalDetail', new THREE.BufferAttribute(snowCrystals, 1));
   const snowUniforms = {time: {value: 0}, focalPixels: {value: 1}, crystal: {value: new THREE.CanvasTexture(snowTexture)},
-    brightness: {value: 0}, focusDistance: {value: 15}};
+    brightness: {value: 0}, focusDistance: {value: 15}, treeWarmth: {value: 0}};
   const snowMaterial = new THREE.ShaderMaterial({
     uniforms: snowUniforms, transparent: true, depthWrite: false,
     vertexShader: `
-      uniform float time, focalPixels, brightness, focusDistance;
+      uniform float time, focalPixels, brightness, focusDistance, treeWarmth;
       attribute float diameter, phase, speed, crystalDetail;
-      varying float spin, strength, softness, crystalShape;
+      varying float spin, strength, softness, crystalShape, warmGlow;
       void main() {
         vec3 point = position;
         point.y = mod(point.y + .16 - time * speed, 14.0) - .16;
@@ -2411,15 +2575,18 @@ function createWinterScene(THREE, renderer) {
         crystalShape = crystalDetail * smoothstep(6.5, 12.0, size);
         float depthRatio = -eye.z / focusDistance;
         softness = max(1.0 - smoothstep(.36, .83, depthRatio), .82 * smoothstep(1.12, 1.82, depthRatio));
+        // Snowflakes drifting close to the luminous Christmas tree catch a subtle warm champagne glow.
+        vec3 toTree = vec3(point.x, (point.y - 4.1) * .54, point.z);
+        warmGlow = exp(-dot(toTree, toTree) * .058) * treeWarmth;
         strength = (.35 + .29 * sin(phase * 3.0)) * smoothstep(.55, 1.7, -eye.z)
-          * (1.0 - smoothstep(1.48, 2.1, depthRatio)) * brightness;
+          * (1.0 - smoothstep(1.48, 2.1, depthRatio)) * brightness * (1.0 + .24 * warmGlow);
         strength *= smoothstep(-.16, .28, point.y) * (1.0 - smoothstep(13.2, 13.84, point.y));
         gl_Position = projectionMatrix * eye;
       }
     `,
     fragmentShader: `
       uniform sampler2D crystal;
-      varying float spin, strength, softness, crystalShape;
+      varying float spin, strength, softness, crystalShape, warmGlow;
       void main() {
         vec2 p = gl_PointCoord - .5;
         float radius = length(p) * 2.0;
@@ -2428,7 +2595,8 @@ function createWinterScene(THREE, renderer) {
         float dotAlpha = exp(-2.2 * radius * radius) * (1.0 - smoothstep(.44, 1.0, radius));
         float bokeh = exp(-2.9 * radius * radius) * (1.0 - smoothstep(.62, 1.0, radius)) * .50;
         float flake = mix(dotAlpha, .83 * shape, crystalShape);
-        gl_FragColor = vec4(vec3(.86, .89, 1.0), strength * mix(flake, bokeh, softness));
+        vec3 snowTint = mix(vec3(.86, .89, 1.0), vec3(1.0, .89, .70), warmGlow * .82);
+        gl_FragColor = vec4(snowTint, strength * mix(flake, bokeh, softness));
       }
     `,
   });
@@ -2468,30 +2636,87 @@ function createWinterScene(THREE, renderer) {
     branches.visible = openingTime < treeSettled;
     crestDust.visible = openingTime > .53 && openingTime < 4.31;
 
-    for (const {gift, wrapping, ribbon, glint, shadow, arrival} of gifts) {
-      const sinceSweep = openingTime - arrival;
-      const wrapOpacity = smoothstep(sinceSweep, .11, .73);
-      const ribbonOpacity = smoothstep(sinceSweep, 0, .45);
-      const shine = smoothstep(sinceSweep, .015, .24) * (1 - smoothstep(sinceSweep, .34, .94));
-      gift.visible = ribbonOpacity > 0;
-      glint.visible = shine > 0;
-      glint.material.opacity = .36 * shine;
-      ribbon.emissiveIntensity = 6.1 * shine;
-      shadow.w = wrapOpacity;
-      for (const [material, opacity] of [[wrapping, wrapOpacity], [ribbon, ribbonOpacity]]) {
-        material.opacity = opacity;
-        const transparent = opacity < 1;
+    // Gifts float gently down from the starry winter air and settle softly onto the snow around the tree.
+    let descendingDust = false;
+    for (let i = 0; i < gifts.length; i++) {
+      const entry = gifts[i];
+      const {gift, wrapping, ribbon, tagMaterial, glint, shadow, arrival} = entry;
+      const since = openingTime - arrival;
+      const t = clamp(since / 1.45, 0, 1);
+      const appear = smoothstep(t, 0, .22);
+      gift.visible = t > 0;
+      if (t <= 0) {
+        shadow.w = 0;
+        if (starShowPhase === 'idle') {
+          for (let k = 0; k < dustPerGift; k++) floatDustPositions.setXYZ(i * dustPerGift + k, 0, -50, 0);
+        }
+        continue;
+      }
+      const ease = 1 - Math.pow(1 - t, 3);
+      const air = 1 - ease;
+      const cushion = Math.sin(clamp((t - .82) / .18, 0, 1) * Math.PI) * .022;
+      const sway = .24 * air * Math.sin(t * 4.2 + entry.bobPhase);
+      const gx = entry.baseX + sway;
+      const gy = entry.baseY + entry.dropHeight * air + cushion;
+      const gz = entry.baseZ + .14 * air * Math.cos(t * 3.6 + entry.bobPhase);
+      gift.position.set(gx, gy, gz);
+      gift.rotation.set(
+        entry.tiltX * 1.35 * air,
+        entry.baseRotY + (entry.spinSpeed > 0 ? -.78 : .78) * air,
+        entry.tiltZ * 1.35 * air
+      );
+      shadow.x = gx;
+      shadow.y = -gz;
+      shadow.z = entry.baseShadowR * (1 + .85 * air);
+      shadow.w = appear * (.18 + .82 * ease);
+
+      const touchdownShimmer = smoothstep(t, .74, .92) * (1 - smoothstep(t, .92, 1.0)) + .28 * air * appear;
+      glint.visible = touchdownShimmer > .01;
+      glint.material.opacity = .34 * touchdownShimmer;
+      ribbon.emissiveIntensity = 1.65 * touchdownShimmer;
+
+      const mats = tagMaterial ? [wrapping, ribbon, tagMaterial] : [wrapping, ribbon];
+      for (const material of mats) {
+        material.opacity = appear;
+        const transparent = appear < 1;
         if (material.transparent !== transparent) {
           material.transparent = transparent;
           material.depthWrite = !transparent;
           material.needsUpdate = true;
         }
       }
+
+      // Delicate warm stardust trailing gently behind each descending gift box before landing.
+      if (t > .02 && t < .98 && starShowPhase === 'idle') {
+        descendingDust = true;
+        const ringBase = Math.max(entry.width, entry.depth) * .58;
+        for (let k = 0; k < dustPerGift; k++) {
+          const ph = k * 2.39996 + entry.bobPhase + openingTime * 2.1;
+          const frac = (k + .5) / dustPerGift;
+          const r = ringBase * (.35 + .85 * frac);
+          floatDustPositions.setXYZ(
+            i * dustPerGift + k,
+            gx + Math.cos(ph) * r,
+            gy + .12 + frac * (.65 * air + .18),
+            gz + Math.sin(ph) * r
+          );
+        }
+      } else if (starShowPhase === 'idle') {
+        for (let k = 0; k < dustPerGift; k++) floatDustPositions.setXYZ(i * dustPerGift + k, 0, -50, 0);
+      }
+    }
+    if (starShowPhase === 'idle') {
+      giftFloatDust.visible = descendingDust;
+      if (descendingDust) {
+        giftFloatDust.material.opacity = .48;
+        floatDustPositions.needsUpdate = true;
+      }
     }
 
     const wireTime = Math.max(0, openingTime - climbLightsAt);
     const pathProgress = clamp(wireTime / travelTime, 0, 1);
     groundLight.value = pathProgress;
+    snowUniforms.treeWarmth.value = .72 * pathProgress;
     ribbonUniforms.front.value = pathProgress * 1.012;
     ribbonUniforms.tail.value = smoothstep(openingTime, climbLightsAt, climbLightsAt + .17)
       * (1 - .68 * smoothstep(openingTime, strandEnd + .19, starSettled + .67));
@@ -2893,9 +3118,11 @@ function createWinterScene(THREE, renderer) {
     wireLine.visible = avgPresence > .001;
     // Deepen the winter night backdrop & snow clearing behind the particles so their glow stands out vividly.
     const nightDim = exploreAge < 0 ? 0 : smoothstep(exploreAge, .35, 1.95);
+    const treeGlow = reformAge < 0 ? 0 : smoothstep(reformAge, .20, 1.45);
     nightLight.value = lerp(1, .42, nightDim);
     groundLight.value = lerp(1, .34, nightDim);
     snowUniforms.brightness.value = lerp(.96, .62, nightDim);
+    snowUniforms.treeWarmth.value = lerp(.72, 1.0, treeGlow);
 
     let anyBulb = false;
     glows.forEach(({position}, i) => {
@@ -2928,18 +3155,19 @@ function createWinterScene(THREE, renderer) {
     const starGone = exploreAge < 0 ? 0 : smoothstep(exploreAge, .24, .44);
     const starPresence = clamp(1 - starGone, 0, 1);
     const tapFlash = exploreAge < 0 ? 0 : smoothstep(exploreAge, 0, .08) * (1 - smoothstep(exploreAge, .14, .42));
-    const treeGlow = reformAge < 0 ? 0 : smoothstep(reformAge, .20, 1.45);
     const breath = .5 + .5 * Math.sin(exploreAge * 1.6);
     star.visible = starPresence > .001;
     starMaterial.opacity = starPresence;
     starMaterial.emissiveIntensity = 1.14 * starPresence + 1.8 * tapFlash;
     starEdge.material.opacity = .72 * starPresence;
     if (reformAge >= 0) {
-      starHalo.position.set(0, activeTreeDims.baseY + .935 * activeTreeDims.height, 0);
-      starHalo.material.opacity = (.68 + .14 * breath) * treeGlow;
-      starHalo.scale.setScalar((2.45 + .35 * breath) * (activeTreeDims.height / 8.5));
+      starHalo.position.set(0, activeTreeDims.baseY + .936 * activeTreeDims.height, 0);
+      starHalo.material.color.setHex(0xffc26e);
+      starHalo.material.opacity = (.28 + .07 * breath) * treeGlow;
+      starHalo.scale.setScalar((1.85 + .22 * breath) * (activeTreeDims.height / 8.5));
     } else {
       starHalo.position.copy(star.position);
+      starHalo.material.color.setHex(0xffffff);
       starHalo.material.opacity = .93 * Math.min(1, starPresence + .85 * tapFlash);
       starHalo.scale.setScalar(2.18 + 1.10 * starPresence + 1.75 * tapFlash);
     }
@@ -3012,6 +3240,7 @@ function createWinterScene(THREE, renderer) {
     reformTime = -1;
     card.classList.remove('cinema-mode');
     starHalo.position.copy(star.position);
+    starHalo.material.color.setHex(0xffffff);
     particleCoreLight.intensity = 0;
     particleLowLight.intensity = 0;
     updateFloatingGifts(0, -1, true);
