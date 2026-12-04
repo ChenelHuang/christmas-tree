@@ -128,7 +128,9 @@ h1 em {
   pointer-events: none;
 }
 .controls-hint, .controls-hint > span, .actions { display: flex; align-items: center; }
-.controls-hint { gap: 1.5rem; margin: 0; color: #dbc9c5; font-size: .875rem; }
+.controls-hint { gap: 1.5rem; margin: 0; color: #dbc9c5; font-size: .875rem; transition: opacity .7s ease; }
+.cinema-mode .controls-hint { opacity: .52; }
+.cinema-mode .scene-tools:hover .controls-hint { opacity: .95; }
 .controls-hint > span { gap: .4rem; }
 .controls-hint .touch, .play-icon, button[aria-pressed="true"] .pause-icon { display: none; }
 button[aria-pressed="true"] .play-icon { display: block; }
