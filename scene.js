@@ -3058,6 +3058,17 @@ function createWinterScene(THREE, renderer) {
   inkDust.setAttribute('aria-hidden', 'true');
   card.insertBefore(inkDust, greeting);
   const inkCtx = inkDust.getContext('2d');
+  // Pre-rendered radial glow orb eliminates expensive per-particle CPU shadowBlur during flight & flip.
+  const dustOrb = document.createElement('canvas');
+  dustOrb.width = dustOrb.height = 32;
+  const orbCtx = dustOrb.getContext('2d');
+  const orbGrad = orbCtx.createRadialGradient(16, 16, 0, 16, 16, 16);
+  orbGrad.addColorStop(0, 'rgba(255, 245, 212, 1)');
+  orbGrad.addColorStop(.28, 'rgba(255, 214, 138, .82)');
+  orbGrad.addColorStop(.62, 'rgba(255, 186, 98, .26)');
+  orbGrad.addColorStop(1, 'rgba(255, 180, 90, 0)');
+  orbCtx.fillStyle = orbGrad;
+  orbCtx.fillRect(0, 0, 32, 32);
   const starScreen = new THREE.Vector3();
   const giftOriginVec = new THREE.Vector3();
   let whisperTrail = null;
@@ -3088,35 +3099,32 @@ function createWinterScene(THREE, renderer) {
       for (let dot = 0; dot < 29; dot++) {
         const t = clamp(flight - dot * .011, 0, 1);
         const fade = smoothstep(t, 0, .13) * (1 - smoothstep(t, .82, 1));
+        if (fade <= .005) continue;
         const bend = Math.sin(Math.PI * t);
         const x = lerp(fromX, toX, t) + bend * Math.cos(dot * 1.98) * (5 + dot * .32);
         const y = lerp(fromY, toY, t) - bend * (34 + dot * 1.2) + bend * Math.sin(dot * 2.33) * 12;
-        inkCtx.fillStyle = 'rgba(255, 221, 157, ' + fade * (.44 + .45 * (1 - dot / 29)) + ')';
-        inkCtx.shadowColor = '#ffc479';
-        inkCtx.shadowBlur = 7;
-        inkCtx.beginPath();
-        inkCtx.arc(x, y, 2.45 - dot * .052, 0, TAU);
-        inkCtx.fill();
+        const r = (2.45 - dot * .052) * 3.4;
+        inkCtx.globalAlpha = fade * (.48 + .46 * (1 - dot / 29));
+        inkCtx.drawImage(dustOrb, x - r, y - r, 2 * r, 2 * r);
       }
     }
     if (hasWhisperDust) {
       const progress = (whisperTrail.age - .10) / .86;
       const {fromX, fromY, toX, toY} = whisperTrail;
-      for (let dot = 0; dot < 28; dot++) {
+      for (let dot = 0; dot < 26; dot++) {
         const t = clamp(progress - dot * .012, 0, 1);
         if (t <= 0 || t >= 1) continue;
         const fade = smoothstep(t, 0, .14) * (1 - smoothstep(t, .78, 1));
+        if (fade <= .005) continue;
         const arc = Math.sin(Math.PI * t);
         const x = lerp(fromX, toX, t) + arc * Math.cos(dot * 2.17) * (8 + dot * .42);
         const y = lerp(fromY, toY, t) - arc * (26 + dot * .85) + arc * Math.sin(dot * 1.83) * 10;
-        inkCtx.fillStyle = 'rgba(255, 229, 174, ' + fade * (.48 + .46 * (1 - dot / 28)) + ')';
-        inkCtx.shadowColor = '#ffd080';
-        inkCtx.shadowBlur = 8;
-        inkCtx.beginPath();
-        inkCtx.arc(x, y, 2.55 - dot * .058, 0, TAU);
-        inkCtx.fill();
+        const r = (2.55 - dot * .060) * 3.4;
+        inkCtx.globalAlpha = fade * (.50 + .46 * (1 - dot / 26));
+        inkCtx.drawImage(dustOrb, x - r, y - r, 2 * r, 2 * r);
       }
     }
+    inkCtx.globalAlpha = 1;
   }
 
   const raycaster = new THREE.Raycaster();
@@ -3239,15 +3247,14 @@ function createWinterScene(THREE, renderer) {
   const particleSpinSpeed = .52;
   const returnDuration = 2.15;
   const giftWhispers = [
-    '大雪可以一直下，\n我会一直陪着你',
-    '给陳菓的小礼物：\n愿这个冬夜所有星光都偏向你',
-    '把一整棵圣诞树的暖光，\n悄悄折进你的掌心',
-    '世间浪漫千万种，\n不及此刻和你共看一场雪',
-    '愿你岁岁平安，\n每个冬日都有人替你捂热双手',
-    '今晚的极光很远，\n但我的心意离你很近',
+    '愿天天开心',
+    '高考加油！',
+    '万事顺遂',
+    '愿你岁岁平安',
+    '愿这个冬夜的星光都偏向你',
+    '你是最棒的！',
     '如果雪花会许愿，\n大概每一片都写着你的名字',
   ];
-  const finaleWhisper = '你点亮了全部七份心意——\n愿往后每一个冬天，我都陪在陳菓身旁';
   const discoveredGifts = new Set();
   let finaleTriggered = false;
   let finalePending = -1;
@@ -3361,15 +3368,18 @@ function createWinterScene(THREE, renderer) {
     };
     whisperStage = motion.matches ? 'center' : 'flying';
     whisperElapsed = 0;
-    whisperDockAt = finale ? 4.85 : 3.55;
-    whisperHideAt = finale ? 9.60 : 7.45;
+    whisperDockAt = finale ? 5.05 : 3.75;
+    whisperHideAt = finale ? 9.80 : 7.65;
     needsRender = true;
   }
 
   function dockWhisperToTop() {
     if (whisperStage !== 'flying' && whisperStage !== 'center') return;
     whisperStage = 'top';
-    whisperBox.classList.remove('flying', 'phase-center');
+    // Lock exact center transform with zero transition before smoothly gliding to the top dock.
+    whisperBox.classList.remove('flying');
+    void whisperBox.offsetWidth;
+    whisperBox.classList.remove('phase-center');
     whisperBox.classList.add('phase-top');
     if (whisperScrim) whisperScrim.classList.remove('dimmed');
     needsRender = true;
@@ -3377,7 +3387,8 @@ function createWinterScene(THREE, renderer) {
 
   function hideWhisper() {
     if (!whisperBox) return;
-    whisperBox.classList.remove('visible', 'phase-center', 'phase-top', 'flying', 'is-finale');
+    // Keep current dock class while fading out so transform never snaps on exit.
+    whisperBox.classList.remove('visible', 'flying');
     whisperBox.setAttribute('aria-hidden', 'true');
     if (whisperScrim) whisperScrim.classList.remove('dimmed');
     whisperStage = 'idle';
@@ -3476,8 +3487,6 @@ function createWinterScene(THREE, renderer) {
     finalePending = -1;
     finaleAge = 0;
     triggerWishShower();
-    giftOriginVec.set(0, activeTreeDims.baseY + .936 * activeTreeDims.height, 0);
-    showWhisper(finaleWhisper, {finale: true, originWorld: giftOriginVec});
     needsRender = true;
   }
 
@@ -3936,8 +3945,8 @@ function createWinterScene(THREE, renderer) {
     }
     if (whisperStage !== 'idle') {
       whisperElapsed += delta;
-      if (whisperStage === 'flying' && whisperElapsed >= 1.24) {
-        whisperBox.classList.remove('flying');
+      if (whisperStage === 'flying' && whisperElapsed >= 1.15) {
+        // Keep .flying active (animation-fill-mode: both) until docking so zero class/transition jump can occur!
         whisperStage = 'center';
       } else if (whisperStage === 'center' && whisperElapsed >= whisperDockAt) {
         dockWhisperToTop();
@@ -4092,7 +4101,7 @@ function createWinterScene(THREE, renderer) {
             showWhisper(giftWhispers[idx % giftWhispers.length], {index: idx, originWorld: giftOriginVec});
             if (discoveredGifts.size === gifts.length && !finaleTriggered) {
               finaleTriggered = true;
-              finalePending = 4.9;
+              finalePending = 4.2;
             }
             return;
           }
