@@ -6,10 +6,10 @@
   <meta name="theme-color" content="#0d1119">
   <meta name="description" content="A Christmas Eve scene with one luminous tree and a quiet snowfall. Drag to look around it.">
   <title>Merry Christmas 陳菓</title>
-  <link rel="stylesheet" href="style.css?v=22">
+  <link rel="stylesheet" href="style.css?v=23">
   <noscript><style>.scene-pending .greeting, .scene-pending .frame { opacity: 1; }</style></noscript>
   <script defer src="vendor/three.js"></script>
-  <script defer src="scene.js?v=52"></script>
+  <script defer src="scene.js?v=53"></script>
 </head>
 <body>
   <main>
@@ -72,8 +72,8 @@
 
     <footer class="scene-tools" aria-label="Scene controls">
       <p class="controls-hint" aria-hidden="true">
-        <span><svg viewBox="0 0 24 24"><path d="M5 12h14M8 9l-3 3 3 3m8-6 3 3-3 3M12 5v3m0 8v3"/></svg><span class="pointer">Drag to rotate</span><span class="touch">Swipe to rotate</span></span>
-        <span><svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4M8.5 10.5h4m-2-2v4"/></svg><span class="pointer">Scroll to zoom</span><span class="touch">Pinch to zoom</span></span>
+        <span><svg viewBox="0 0 24 24"><path d="M5 12h14M8 9l-3 3 3 3m8-6 3 3-3 3M12 5v3m0 8v3"/></svg><span class="pointer">拖动旋转</span><span class="touch">滑动旋转</span></span>
+        <span><svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4M8.5 10.5h4m-2-2v4"/></svg><span class="pointer">滚轮缩放</span><span class="touch">双指缩放</span></span>
       </p>
       <div class="actions">
         <button id="mode-toggle" type="button" aria-label="Transform into particle tree" aria-pressed="false" title="切换粒子树 / 实体树" hidden>
@@ -83,14 +83,14 @@
         <button id="pure-toggle" type="button" aria-label="Pure view" aria-pressed="false" title="纯享壁纸模式">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6z"/><circle cx="12" cy="12" r="2.6"/></svg>
         </button>
-        <button id="snow-toggle" type="button" aria-label="Pause animation" aria-pressed="false" title="Pause animation">
+        <button id="snow-toggle" type="button" aria-label="暂停动画" aria-pressed="false" title="暂停动画">
           <svg class="pause-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6v12m6-12v12"/></svg>
           <svg class="play-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 9 6-9 6z"/></svg>
         </button>
-        <button id="reset-view" type="button" aria-label="Reset view" title="Reset view">
+        <button id="reset-view" type="button" aria-label="重置视角" title="重置视角">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 11a7 7 0 1 1 1.9 5.1M5 6v5h5"/></svg>
         </button>
-        <button class="replay-button" id="replay-opening" type="button" title="Replay opening">Replay</button>
+        <button class="replay-button" id="replay-opening" type="button" title="重播开场动画">重播</button>
       </div>
     </footer>
   </main>
