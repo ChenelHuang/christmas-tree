@@ -9,8 +9,12 @@ const resetButton = document.querySelector('#reset-view');
 const replayButton = document.querySelector('#replay-opening');
 const paletteBar = document.querySelector('#palette-bar');
 const paletteDots = paletteBar ? [...paletteBar.querySelectorAll('.palette-dot')] : [];
+const whisperScrim = document.querySelector('#whisper-scrim');
 const whisperBox = document.querySelector('#gift-whisper');
 const whisperText = document.querySelector('#gift-whisper-text');
+const whisperMeta = document.querySelector('#gift-whisper-meta');
+const whisperSheen = whisperBox ? whisperBox.querySelector('.whisper-sheen') : null;
+const whisperStars = whisperBox ? [...whisperBox.querySelectorAll('#whisper-stars i')] : [];
 const giftAction = document.querySelector('#gift-action');
 const starAction = document.querySelector('#star-action');
 const giftDialog = document.querySelector('#gift-card');
@@ -1219,11 +1223,12 @@ function addStarTreeShow(THREE, scene, focalPixels, topper, gift, treeSource) {
     palFloorB: {value: new THREE.Color(initialPal.floorB)},
     palBaubleTint: {value: new THREE.Color(initialPal.baubleTint)},
     palBaubleMix: {value: initialPal.baubleMix},
+    finaleAge: {value: -1},
   };
   const particles = new THREE.Points(geometry, new THREE.ShaderMaterial({
     uniforms, transparent: true, depthTest: false, depthWrite: false, blending: THREE.AdditiveBlending,
     vertexShader: `
-      uniform float focalPixels, exploreAge, reformAge, returnAge, spinAngle, treeBaseY, treeHeight, treeRadius, sizeScale, cursorStrength, palBaubleMix;
+      uniform float focalPixels, exploreAge, reformAge, returnAge, finaleAge, spinAngle, treeBaseY, treeHeight, treeRadius, sizeScale, cursorStrength, palBaubleMix;
       uniform vec3 cursorRayOrigin, cursorRayDir;
       uniform vec3 palCoreA, palCoreB, palTipA, palTipB, palGarlandA, palGarlandB, palStarA, palStarB, palFloorA, palFloorB, palBaubleTint;
       attribute vec3 homePosition, homeColor, burstDir, scatterPosition;
@@ -1322,12 +1327,22 @@ function addStarTreeShow(THREE, scene, focalPixels, topper, gift, treeSource) {
           backFade *= 1.0 - max(bokeh, isFloor) * smoothstep(.15, .88, returnAge);
         }
 
+        // Golden aurora shimmer wave rising from tree base to summit star when all 7 gifts are discovered.
+        float crownH = clamp((position.y - .03) / .86, 0.0, 1.0);
+        float finaleWave = 0.0;
+        if (finaleAge >= 0.0) {
+          float w1 = exp(-26.0 * pow(crownH - (finaleAge * .68 - .10), 2.0));
+          float w2 = exp(-18.0 * pow(crownH - (finaleAge * .58 - .52), 2.0)) * .75;
+          finaleWave = clamp(w1 + w2, 0.0, 1.0) * gather * (1.0 - backFlight) * (1.0 - smoothstep(2.4, 3.3, finaleAge));
+          point.xz *= 1.0 + .042 * finaleWave;
+        }
+
         vec4 eye = viewMatrix * vec4(point, 1.0);
         float detachPulse = (sin(3.14159 * burst) + .85 * isBauble * popFlash) * (1.0 - gather);
         float scaleFactor = mix(1.0, sizeScale, gather * (1.0 - backFlight));
         float size = focalPixels * appearance.x * scaleFactor / max(.6, -eye.z);
         gl_PointSize = clamp(
-          size * mix(.92, 1.24, (1.0 - gather) + .26 * detachPulse) * (1.0 + .28 * wake),
+          size * mix(.92, 1.24, (1.0 - gather) + .26 * detachPulse) * (1.0 + .28 * wake + .34 * finaleWave),
           1.35, mix(18.0, 42.0, bokeh)
         );
 
@@ -1336,15 +1351,14 @@ function addStarTreeShow(THREE, scene, focalPixels, topper, gift, treeSource) {
         float embedded = mix(.86, depthGlow, gather * (1.0 - backFlight));
         float climbWave = isGarland * pow(.5 + .5 * sin(position.y * 18.0 - exploreAge * 2.5 + seed * 3.0), 4.0) * gather * (1.0 - backFlight);
         strength = born * backFade * embedded * twinkle * mix(.76, 1.0, step(.5, kind)) * mix(1.0, 1.18, gather);
-        strength *= (1.0 + .38 * detachPulse + .55 * wake + .45 * climbWave);
+        strength *= (1.0 + .38 * detachPulse + .55 * wake + .45 * climbWave + .85 * finaleWave);
         strength *= mix(1.0, .54, isTopper * gather * (1.0 - backFlight));
         strength *= mix(1.0, .34 * (1.0 - .30 * gather), bokeh);
         strength *= mix(1.0, .62 * (.65 + .35 * sin(exploreAge * 1.4 + seed * 19.0)), isFloor);
         sparkle = clamp(step(.83, seed) * (1.0 - bokeh) * mix(.58, 1.0, step(.5, kind))
-          + isBauble * popFlash * .95 + wake * .65 + climbWave * .60 + isTopper * .22 * gather, 0.0, 1.0);
+          + isBauble * popFlash * .95 + wake * .65 + climbWave * .60 + isTopper * .22 * gather + finaleWave * .92, 0.0, 1.0);
 
         // Volumetric palette smoothly crossfaded across 4 curated luxury color themes.
-        float crownH = clamp((position.y - .03) / .86, 0.0, 1.0);
         float shellR = max(.10, pow(max(0.0, 1.0 - .94 * crownH), .89));
         float radialEdge = clamp(length(position.xz) / shellR, 0.0, 1.0);
         vec3 deepPine = mix(palCoreA, palCoreB, seed);
@@ -1362,6 +1376,7 @@ function addStarTreeShow(THREE, scene, focalPixels, topper, gift, treeSource) {
         vec3 seaTint = mix(homeColor, mix(homeColor, gold, mix(.34, .12, isBauble)), burst * (1.0 - gather));
         seaTint = mix(seaTint, vec3(1.0, .93, .76), wake * .55 + isBauble * popFlash * .25);
         tint = mix(seaTint, formed, gather);
+        tint = mix(tint, vec3(1.0, .94, .74), finaleWave * .70);
         tint = mix(tint, homeColor, backFlight * .82);
         gl_Position = projectionMatrix * eye;
       }
@@ -1511,7 +1526,7 @@ function addStarTreeShow(THREE, scene, focalPixels, topper, gift, treeSource) {
     return paletteCurrent;
   }
 
-  function display(exploreAge, reformAge, spinAngle, returnAge = -1) {
+  function display(exploreAge, reformAge, spinAngle, returnAge = -1, finaleAge = -1) {
     const active = exploreAge >= 0;
     particles.visible = active;
     if (!active) {
@@ -1524,6 +1539,7 @@ function addStarTreeShow(THREE, scene, focalPixels, topper, gift, treeSource) {
     uniforms.exploreAge.value = exploreAge;
     uniforms.reformAge.value = reformAge;
     uniforms.returnAge.value = returnAge;
+    uniforms.finaleAge.value = finaleAge;
     uniforms.spinAngle.value = spinAngle;
 
     // Brief warm flash at the star and a light atmospheric dip during burst; clear once particle tree forms.
@@ -2228,37 +2244,75 @@ function createWinterScene(THREE, renderer) {
   shootingStar.renderOrder = -4;
   scene.add(shootingStar);
 
-  // Interactive double-tap wishing shooting star launched from the exact tapped sky direction.
-  const wishCount = 32;
+  // Multi-meteor pool (7 slots) powering both double-tap wishing stars and the 7/7 collector meteor shower.
+  const wishSlots = 7;
+  const wishDots = 84;
+  const wishTotal = wishSlots * wishDots;
+  const wishTailArr = new Float32Array(wishTotal);
+  const wishStartArr = new Float32Array(wishTotal * 3);
+  const wishDirArr = new Float32Array(wishTotal * 3);
+  const wishBornArr = new Float32Array(wishTotal);
+  for (let s = 0; s < wishSlots; s++) {
+    for (let i = 0; i < wishDots; i++) {
+      const idx = s * wishDots + i;
+      wishTailArr[idx] = i / (wishDots - 1);
+      wishStartArr[idx * 3 + 1] = 60;
+      wishStartArr[idx * 3 + 2] = -180;
+      wishDirArr[idx * 3] = 1;
+      wishBornArr[idx] = -999;
+    }
+  }
+  const wishStartAttr = new THREE.BufferAttribute(wishStartArr, 3);
+  const wishDirAttr = new THREE.BufferAttribute(wishDirArr, 3);
+  const wishBornAttr = new THREE.BufferAttribute(wishBornArr, 1);
+  wishStartAttr.setUsage(THREE.DynamicDrawUsage);
+  wishDirAttr.setUsage(THREE.DynamicDrawUsage);
+  wishBornAttr.setUsage(THREE.DynamicDrawUsage);
   const wishGeo = new THREE.BufferGeometry();
-  wishGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(wishCount * 3), 3));
-  wishGeo.setAttribute('tail', new THREE.Float32BufferAttribute(
-    Array.from({length: wishCount}, (_, i) => i / (wishCount - 1)), 1
-  ));
+  wishGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(wishTotal * 3), 3));
+  wishGeo.setAttribute('tail', new THREE.BufferAttribute(wishTailArr, 1));
+  wishGeo.setAttribute('mStart', wishStartAttr);
+  wishGeo.setAttribute('mDir', wishDirAttr);
+  wishGeo.setAttribute('mBorn', wishBornAttr);
   const wishMeteorUniforms = {
-    wishAge: {value: -1},
+    wishClock: {value: 0},
     density: skyUniforms.density,
-    wishStart: {value: new THREE.Vector3(0, 60, -180)},
-    wishDir: {value: new THREE.Vector3(1, -.34, 0)},
   };
+  let nextWishSlot = 0;
+  function launchWishSlot(slot, startVec, dirVec, bornAt) {
+    const base = slot * wishDots;
+    for (let i = 0; i < wishDots; i++) {
+      const idx = base + i;
+      wishStartArr[idx * 3] = startVec.x;
+      wishStartArr[idx * 3 + 1] = startVec.y;
+      wishStartArr[idx * 3 + 2] = startVec.z;
+      wishDirArr[idx * 3] = dirVec.x;
+      wishDirArr[idx * 3 + 1] = dirVec.y;
+      wishDirArr[idx * 3 + 2] = dirVec.z;
+      wishBornArr[idx] = bornAt;
+    }
+    wishStartAttr.needsUpdate = wishDirAttr.needsUpdate = wishBornAttr.needsUpdate = true;
+  }
   const wishMeteor = new THREE.Points(wishGeo, new THREE.ShaderMaterial({
     uniforms: wishMeteorUniforms, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
     vertexShader: `
-      uniform float wishAge, density;
-      uniform vec3 wishStart, wishDir;
-      attribute float tail;
+      uniform float wishClock, density;
+      attribute float tail, mBorn;
+      attribute vec3 mStart, mDir;
       varying float alpha, head;
       void main() {
-        float duration = 1.05;
-        float progress = wishAge / duration;
-        float t = progress - tail * .18;
-        float vis = step(0.0, wishAge) * smoothstep(0.0, .06, t) * (1.0 - smoothstep(.78, 1.0, t));
-        vec3 dir = normalize(wishStart + wishDir * (t * 95.0) - vec3(0.0, 11.0 * t * t, 0.0));
+        float age = wishClock - mBorn;
+        float duration = 1.08;
+        float progress = age / duration;
+        float t = progress - tail * .15;
+        float vis = step(0.0, age) * (1.0 - step(1.45, age))
+          * smoothstep(0.0, .06, t) * (1.0 - smoothstep(.78, 1.0, t));
+        vec3 dir = normalize(mStart + mDir * (t * 98.0) - vec3(0.0, 11.5 * t * t, 0.0));
         vec3 world = cameraPosition + dir * 210.0;
         gl_Position = projectionMatrix * viewMatrix * vec4(world, 1.0);
-        head = pow(1.0 - tail, 2.2);
-        gl_PointSize = density * mix(1.6, 5.8, head);
-        alpha = vis * pow(1.0 - tail, 1.55) * .96;
+        head = pow(1.0 - tail, 2.4);
+        gl_PointSize = density * mix(1.5, 5.8, head);
+        alpha = vis * pow(1.0 - tail, 1.75) * .68;
       }
     `,
     fragmentShader: `
@@ -2273,7 +2327,7 @@ function createWinterScene(THREE, renderer) {
       }
     `,
   }));
-  wishMeteor.name = 'Wishing shooting star';
+  wishMeteor.name = 'Wishing shooting stars';
   wishMeteor.frustumCulled = false;
   wishMeteor.renderOrder = -3.8;
   scene.add(wishMeteor);
@@ -2423,6 +2477,7 @@ function createWinterScene(THREE, renderer) {
     [0x7d1c30, 0xebc078, 3, 'none'], // 5: Crimson Velvet + Holiday Tartan
     [0xdfcbb8, 0x1b4d3e, 1, 'none'], // 6: Pearl Blush Champagne + Gold Pinstripes + Emerald Ribbon
   ];
+  const giftInnerGlowMap = gradientTexture(64, [[0, '#fff8e0'], [.36, '#ffd688d8'], [.76, '#ffad4c44'], [1, '#ff9c3800']]);
   let surprise;
   function present(x, z, width, height, depth, rotation, opens = false) {
     const giftIndex = gifts.length;
@@ -2508,12 +2563,12 @@ function createWinterScene(THREE, renderer) {
     const lidHeight = height * .133;
     const lidBevel = Math.min(.014, lidHeight * .21);
     const lidY = height * .94;
-    const lowerHeight = opens ? lidY - lidHeight / 2 : height * 1.021;
+    const lowerHeight = lidY - lidHeight / 2;
     const inset = Math.min(.023, height * .055);
     if (opens) {
       // The bottom stays hollow when the gift lid lifts.
       const paperWall = .024;
-      const wallHeight = lidY - lidHeight / 2;
+      const wallHeight = lowerHeight;
       const tray = box(width, .044, depth, .022, .007, wrapping);
       for (const side of [-1, 1]) {
         const front = box(width, wallHeight, paperWall, wallHeight / 2, .005, wrapping);
@@ -2523,17 +2578,38 @@ function createWinterScene(THREE, renderer) {
       }
       tray.name = 'Gift tray';
     } else {
-      box(width, height, depth, height / 2, inset, wrapping);
+      box(width, lowerHeight, depth, lowerHeight / 2, inset, wrapping);
     }
     const lid = box(width * 1.031, lidHeight, depth * 1.031, lidY, lidBevel, wrapping);
-    const strapY = opens ? lowerHeight / 2 : height * .505;
+    const strapY = lowerHeight / 2;
     box(width * .14, lowerHeight, depth * 1.044, strapY, .006, ribbon);
-    box(width * 1.044, opens ? lowerHeight : height * 1.017, depth * .16, strapY, .006, ribbon);
-    const lidParts = [lid];
-    if (opens) {
-      lidParts.push(box(width * .14, lidHeight * 1.07, depth * 1.044, lidY, .004, ribbon),
-        box(width * 1.044, lidHeight * 1.07, depth * .16, lidY, .004, ribbon));
-    }
+    box(width * 1.044, lowerHeight, depth * .16, strapY, .006, ribbon);
+    const lidParts = [
+      lid,
+      box(width * .14, lidHeight * 1.07, depth * 1.044, lidY, .004, ribbon),
+      box(width * 1.044, lidHeight * 1.07, depth * .16, lidY, .004, ribbon),
+    ];
+
+    // Warm golden inner glow & upward starlight aura revealed whenever this gift box opens.
+    const innerGlow = new THREE.Mesh(
+      new THREE.PlaneGeometry(width * .88, depth * .88),
+      new THREE.MeshBasicMaterial({
+        map: giftInnerGlowMap, transparent: true, opacity: 0,
+        depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, toneMapped: false,
+      })
+    );
+    innerGlow.rotation.x = -Math.PI / 2;
+    innerGlow.position.y = lowerHeight + .004;
+    innerGlow.visible = false;
+    gift.add(innerGlow);
+    const openBeam = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: giftInnerGlowMap, transparent: true, opacity: 0,
+      depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false,
+    }));
+    openBeam.position.set(0, lowerHeight + height * .36, 0);
+    openBeam.scale.set(width * 1.25, height * 1.55, 1);
+    openBeam.visible = false;
+    gift.add(openBeam);
 
     // Helper to sweep a silky ribbon strip along any 3D Bezier curve.
     function makeRibbonStrip(curve, widthScale, twistAmount, yaw = 0) {
@@ -2639,19 +2715,6 @@ function createWinterScene(THREE, renderer) {
       lidParts.push(tagString);
     }
 
-    if (opens) {
-      const hinge = new THREE.Group();
-      hinge.name = 'Surprise gift lid';
-      hinge.position.set(0, lidY, -depth * .51);
-      gift.add(hinge);
-      for (const piece of [...lidParts, knot]) {
-        piece.position.sub(hinge.position);
-        hinge.add(piece);
-      }
-      surprise = {gift, hinge, bowLoops, height};
-      gift.name = 'Surprise gift';
-    }
-
     const corners = [];
     const lidTop = lidY + lidHeight / 2 + .002;
     for (const side of [-1, 1]) {
@@ -2668,6 +2731,20 @@ function createWinterScene(THREE, renderer) {
       color: 0xffe2b2, transparent: true, opacity: 0, depthWrite: false, toneMapped: false,
     }));
     gift.add(glint);
+
+    // Give every gift box a hinged lid so tapping any floating present physically opens it to release its whisper note.
+    const hinge = new THREE.Group();
+    hinge.name = opens ? 'Surprise gift lid' : 'Gift lid';
+    hinge.position.set(0, lidY, -depth * .51);
+    gift.add(hinge);
+    for (const piece of [...lidParts, knot, glint]) {
+      piece.position.sub(hinge.position);
+      hinge.add(piece);
+    }
+    if (opens) {
+      surprise = {gift, hinge, bowLoops, height};
+      gift.name = 'Surprise gift';
+    }
     const orbitSpecs = [
       {angle: 2.45, hFrac: .17, pad: .48, tiltX: .20, tiltZ: -.22, spin: .24},
       {angle: 1.55, hFrac: .52, pad: .46, tiltX: -.22, tiltZ: .18, spin: -.30},
@@ -2679,7 +2756,7 @@ function createWinterScene(THREE, renderer) {
     ];
     const spec = orbitSpecs[giftIndex] || orbitSpecs[0];
     gifts.push({
-      gift, wrapping, ribbon, tagMaterial, glint, shadow,
+      gift, hinge, bowLoops, innerGlow, openBeam, wrapping, ribbon, tagMaterial, glint, shadow,
       baseX: x, baseY: -.065, baseZ: z, baseRotY: rotation, baseShadowR: shadow.z,
       orbitAngle: spec.angle, hFrac: spec.hFrac, orbitPad: spec.pad,
       floatX: x, floatY: 1.5, floatZ: z,
@@ -2982,35 +3059,63 @@ function createWinterScene(THREE, renderer) {
   card.insertBefore(inkDust, greeting);
   const inkCtx = inkDust.getContext('2d');
   const starScreen = new THREE.Vector3();
+  const giftOriginVec = new THREE.Vector3();
+  let whisperTrail = null;
   let dustDrawn = false;
-  function drawStarDust() {
+  function drawStarDust(delta = 0) {
     const flight = (openingTime - (starSettled - .27)) / .85;
-    if (flight <= 0 || flight >= 1.3) {
+    const hasOpeningDust = flight > 0 && flight < 1.3;
+    if (whisperTrail) {
+      if (!paused) whisperTrail.age += delta;
+      if (whisperTrail.age >= 1.25) whisperTrail = null;
+    }
+    const hasWhisperDust = Boolean(whisperTrail && whisperTrail.age >= .10);
+    if (!hasOpeningDust && !hasWhisperDust) {
       if (dustDrawn) inkCtx.clearRect(0, 0, viewportWidth, viewportHeight);
       dustDrawn = false;
       return;
     }
     inkCtx.clearRect(0, 0, viewportWidth, viewportHeight);
     dustDrawn = true;
-    starScreen.copy(star.position).project(camera);
-    const fromX = (starScreen.x * .5 + .5) * viewportWidth;
-    const fromY = (.5 - starScreen.y * .5) * viewportHeight;
-    const label = headline.getBoundingClientRect();
-    const bounds = card.getBoundingClientRect();
-    const toX = label.left - bounds.left + label.width * .05;
-    const toY = label.top - bounds.top + label.height * .67;
-    for (let dot = 0; dot < 29; dot++) {
-      const t = clamp(flight - dot * .011, 0, 1);
-      const fade = smoothstep(t, 0, .13) * (1 - smoothstep(t, .82, 1));
-      const bend = Math.sin(Math.PI * t);
-      const x = lerp(fromX, toX, t) + bend * Math.cos(dot * 1.98) * (5 + dot * .32);
-      const y = lerp(fromY, toY, t) - bend * (34 + dot * 1.2) + bend * Math.sin(dot * 2.33) * 12;
-      inkCtx.fillStyle = 'rgba(255, 221, 157, ' + fade * (.44 + .45 * (1 - dot / 29)) + ')';
-      inkCtx.shadowColor = '#ffc479';
-      inkCtx.shadowBlur = 7;
-      inkCtx.beginPath();
-      inkCtx.arc(x, y, 2.45 - dot * .052, 0, TAU);
-      inkCtx.fill();
+    if (hasOpeningDust) {
+      starScreen.copy(star.position).project(camera);
+      const fromX = (starScreen.x * .5 + .5) * viewportWidth;
+      const fromY = (.5 - starScreen.y * .5) * viewportHeight;
+      const label = headline.getBoundingClientRect();
+      const bounds = card.getBoundingClientRect();
+      const toX = label.left - bounds.left + label.width * .05;
+      const toY = label.top - bounds.top + label.height * .67;
+      for (let dot = 0; dot < 29; dot++) {
+        const t = clamp(flight - dot * .011, 0, 1);
+        const fade = smoothstep(t, 0, .13) * (1 - smoothstep(t, .82, 1));
+        const bend = Math.sin(Math.PI * t);
+        const x = lerp(fromX, toX, t) + bend * Math.cos(dot * 1.98) * (5 + dot * .32);
+        const y = lerp(fromY, toY, t) - bend * (34 + dot * 1.2) + bend * Math.sin(dot * 2.33) * 12;
+        inkCtx.fillStyle = 'rgba(255, 221, 157, ' + fade * (.44 + .45 * (1 - dot / 29)) + ')';
+        inkCtx.shadowColor = '#ffc479';
+        inkCtx.shadowBlur = 7;
+        inkCtx.beginPath();
+        inkCtx.arc(x, y, 2.45 - dot * .052, 0, TAU);
+        inkCtx.fill();
+      }
+    }
+    if (hasWhisperDust) {
+      const progress = (whisperTrail.age - .10) / .86;
+      const {fromX, fromY, toX, toY} = whisperTrail;
+      for (let dot = 0; dot < 28; dot++) {
+        const t = clamp(progress - dot * .012, 0, 1);
+        if (t <= 0 || t >= 1) continue;
+        const fade = smoothstep(t, 0, .14) * (1 - smoothstep(t, .78, 1));
+        const arc = Math.sin(Math.PI * t);
+        const x = lerp(fromX, toX, t) + arc * Math.cos(dot * 2.17) * (8 + dot * .42);
+        const y = lerp(fromY, toY, t) - arc * (26 + dot * .85) + arc * Math.sin(dot * 1.83) * 10;
+        inkCtx.fillStyle = 'rgba(255, 229, 174, ' + fade * (.48 + .46 * (1 - dot / 28)) + ')';
+        inkCtx.shadowColor = '#ffd080';
+        inkCtx.shadowBlur = 8;
+        inkCtx.beginPath();
+        inkCtx.arc(x, y, 2.55 - dot * .058, 0, TAU);
+        inkCtx.fill();
+      }
     }
   }
 
@@ -3134,14 +3239,19 @@ function createWinterScene(THREE, renderer) {
   const particleSpinSpeed = .52;
   const returnDuration = 2.15;
   const giftWhispers = [
-    '大雪可以一直下，我会一直陪着你',
-    '给陳菓的小礼物：愿这个冬夜所有星光都偏向你',
-    '把一整棵圣诞树的暖光，悄悄折进你的掌心',
-    '世间浪漫千万种，不及此刻和你共看一场雪',
-    '愿你岁岁平安，每个冬日都有人替你捂热双手',
-    '今晚的极光很远，但我的心意离你很近',
-    '如果雪花会许愿，大概每一片都写着你的名字',
+    '大雪可以一直下，\n我会一直陪着你',
+    '给陳菓的小礼物：\n愿这个冬夜所有星光都偏向你',
+    '把一整棵圣诞树的暖光，\n悄悄折进你的掌心',
+    '世间浪漫千万种，\n不及此刻和你共看一场雪',
+    '愿你岁岁平安，\n每个冬日都有人替你捂热双手',
+    '今晚的极光很远，\n但我的心意离你很近',
+    '如果雪花会许愿，\n大概每一片都写着你的名字',
   ];
+  const finaleWhisper = '你点亮了全部七份心意——\n愿往后每一个冬天，我都陪在陳菓身旁';
+  const discoveredGifts = new Set();
+  let finaleTriggered = false;
+  let finalePending = -1;
+  let finaleAge = -1;
   let starShowPhase = 'idle'; // 'idle' | 'exploring' | 'reforming' | 'returning'
   let exploreTime = -1;
   let reformTime = -1;
@@ -3152,11 +3262,16 @@ function createWinterScene(THREE, renderer) {
   let screenCenterY = .477;
   let activeTreeDims = {baseY: .12, height: 9.0, radius: 3.2};
   let activePalette = 0;
-  let whisperTime = 0;
+  let whisperStage = 'idle'; // 'idle' | 'flying' | 'center' | 'top'
+  let whisperElapsed = 0;
+  let whisperDockAt = 3.55;
+  let whisperHideAt = 7.45;
   let pureView = false;
   const lastSkyTap = {time: 0, x: 0, y: 0};
   const wishCamRight = new THREE.Vector3();
   const wishCamUp = new THREE.Vector3();
+  const wishStartVec = new THREE.Vector3();
+  const wishDirVec = new THREE.Vector3();
   const cursorState = {ndcX: 0, ndcY: 0, idleTime: 99, over: false};
   let starFocus = canvas;
   let sceneReady = false;
@@ -3174,20 +3289,119 @@ function createWinterScene(THREE, renderer) {
     hintTime = duration;
   }
 
-  function showWhisper(message) {
+  function renderWhisperChars(message) {
+    whisperText.textContent = '';
+    const fragment = document.createDocumentFragment();
+    let charIndex = 0;
+    const lines = message.split('\n');
+    lines.forEach((line, lineIdx) => {
+      for (const ch of [...line]) {
+        const span = document.createElement('span');
+        span.className = 'w-char';
+        span.style.setProperty('--i', String(charIndex++));
+        span.textContent = ch;
+        fragment.append(span);
+      }
+      if (lineIdx < lines.length - 1) {
+        fragment.append(document.createElement('br'));
+      }
+    });
+    whisperText.append(fragment);
+  }
+
+  function showWhisper(message, {index = 0, finale = false, originWorld = null} = {}) {
     if (!whisperBox || !whisperText || pureView) return;
-    whisperText.textContent = message;
-    whisperBox.classList.add('visible');
+    if (whisperMeta) {
+      whisperMeta.textContent = finale
+        ? '7 / 7 · SECRET FOR 陳菓'
+        : `NO.0${index + 1} / 07 · FOR 陳菓`;
+    }
+    whisperStars.forEach((pip, i) => {
+      pip.classList.toggle('lit', finale || discoveredGifts.has(i));
+      pip.classList.toggle('current', !finale && i === index);
+    });
+    whisperBox.classList.toggle('is-finale', finale);
+    renderWhisperChars(message);
+
+    // Project the 3D opened gift box mouth and compute both center-spotlight and top-dock offsets.
+    const cardBounds = card.getBoundingClientRect();
+    const dockTop = Math.max(21.6, cardBounds.height * .034);
+    const cardHalfH = (whisperBox.offsetHeight || 116) * .5;
+    const dockCenterX = cardBounds.width * .5;
+    const dockCenterY = dockTop + cardHalfH;
+    const midY = cardBounds.height * .46 - dockCenterY;
+    let originX = dockCenterX;
+    let originY = cardBounds.height * .58;
+    if (originWorld) {
+      starScreen.copy(originWorld).project(camera);
+      if (Math.abs(starScreen.z) < 1) {
+        originX = (starScreen.x * .5 + .5) * cardBounds.width;
+        originY = (.5 - starScreen.y * .5) * cardBounds.height;
+      }
+    }
+    whisperBox.style.setProperty('--from-x', `${(originX - dockCenterX).toFixed(1)}px`);
+    whisperBox.style.setProperty('--from-y', `${(originY - dockCenterY).toFixed(1)}px`);
+    whisperBox.style.setProperty('--mid-y', `${midY.toFixed(1)}px`);
+
+    whisperBox.classList.remove('visible', 'phase-center', 'phase-top', 'flying');
+    if (whisperSheen) {
+      whisperSheen.style.animation = 'none';
+      void whisperSheen.offsetWidth;
+      whisperSheen.style.animation = '';
+    } else {
+      void whisperBox.offsetWidth;
+    }
+    whisperBox.classList.add('visible', 'phase-center');
+    if (!motion.matches) whisperBox.classList.add('flying');
     whisperBox.setAttribute('aria-hidden', 'false');
-    whisperTime = 4.4;
+    if (whisperScrim) whisperScrim.classList.add('dimmed');
+
+    whisperTrail = motion.matches ? null : {
+      age: 0, fromX: originX, fromY: originY, toX: dockCenterX, toY: dockCenterY + midY,
+    };
+    whisperStage = motion.matches ? 'center' : 'flying';
+    whisperElapsed = 0;
+    whisperDockAt = finale ? 4.85 : 3.55;
+    whisperHideAt = finale ? 9.60 : 7.45;
+    needsRender = true;
+  }
+
+  function dockWhisperToTop() {
+    if (whisperStage !== 'flying' && whisperStage !== 'center') return;
+    whisperStage = 'top';
+    whisperBox.classList.remove('flying', 'phase-center');
+    whisperBox.classList.add('phase-top');
+    if (whisperScrim) whisperScrim.classList.remove('dimmed');
     needsRender = true;
   }
 
   function hideWhisper() {
     if (!whisperBox) return;
-    whisperBox.classList.remove('visible');
+    whisperBox.classList.remove('visible', 'phase-center', 'phase-top', 'flying', 'is-finale');
     whisperBox.setAttribute('aria-hidden', 'true');
-    whisperTime = 0;
+    if (whisperScrim) whisperScrim.classList.remove('dimmed');
+    whisperStage = 'idle';
+    whisperElapsed = 0;
+    whisperTrail = null;
+  }
+
+  if (whisperBox) {
+    whisperBox.addEventListener('click', () => {
+      if (whisperStage === 'center' || (whisperStage === 'flying' && whisperElapsed > .65)) {
+        whisperHideAt = whisperElapsed + 3.4;
+        dockWhisperToTop();
+      } else if (whisperStage === 'top') {
+        hideWhisper();
+      }
+    });
+  }
+  if (whisperScrim) {
+    whisperScrim.addEventListener('click', () => {
+      if (whisperStage === 'center' || (whisperStage === 'flying' && whisperElapsed > .55)) {
+        whisperHideAt = whisperElapsed + 3.4;
+        dockWhisperToTop();
+      }
+    });
   }
 
   function setPureView(on) {
@@ -3228,17 +3442,42 @@ function createWinterScene(THREE, renderer) {
     }
   }
 
-  function triggerWishMeteor(ndcX, ndcY) {
+  function triggerWishMeteor(ndcX, ndcY, delay = 0, forcedSide = 0) {
     raycaster.setFromCamera(screenPoint.set(ndcX, ndcY), camera);
-    wishMeteorUniforms.wishStart.value.copy(raycaster.ray.direction).multiplyScalar(210);
+    wishStartVec.copy(raycaster.ray.direction).multiplyScalar(210);
     wishCamRight.setFromMatrixColumn(camera.matrixWorld, 0).normalize();
     wishCamUp.setFromMatrixColumn(camera.matrixWorld, 1).normalize();
-    const side = ndcX > .15 ? -1 : 1;
-    wishMeteorUniforms.wishDir.value
+    const side = forcedSide || (ndcX > .15 ? -1 : 1);
+    wishDirVec
       .copy(wishCamRight).multiplyScalar(side)
       .addScaledVector(wishCamUp, -.34)
       .normalize();
-    wishMeteorUniforms.wishAge.value = 0;
+    launchWishSlot(nextWishSlot, wishStartVec, wishDirVec, time + delay);
+    nextWishSlot = (nextWishSlot + 1) % wishSlots;
+    needsRender = true;
+  }
+
+  function triggerWishShower() {
+    const arcs = [
+      [-.82, .74, 0.00,  1],
+      [ .74, .80, 0.22, -1],
+      [-.52, .84, 0.44,  1],
+      [ .46, .66, 0.68, -1],
+      [-.74, .46, 0.94,  1],
+      [ .80, .52, 1.22, -1],
+      [-.22, .82, 1.50,  1],
+    ];
+    for (const [nx, ny, delay, side] of arcs) {
+      triggerWishMeteor(nx, ny, delay, side);
+    }
+  }
+
+  function triggerCollectorFinale() {
+    finalePending = -1;
+    finaleAge = 0;
+    triggerWishShower();
+    giftOriginVec.set(0, activeTreeDims.baseY + .936 * activeTreeDims.height, 0);
+    showWhisper(finaleWhisper, {finale: true, originWorld: giftOriginVec});
     needsRender = true;
   }
 
@@ -3295,12 +3534,17 @@ function createWinterScene(THREE, renderer) {
 
     for (let i = 0; i < gifts.length; i++) {
       const entry = gifts[i];
-      const {gift, ribbon, glint, shadow} = entry;
+      const {gift, hinge, bowLoops, innerGlow, openBeam, ribbon, glint, shadow} = entry;
       if (reset || exploreAge < 0) {
         entry.spinAngle = 0;
         entry.popAge = -1;
         gift.position.set(entry.baseX, entry.baseY, entry.baseZ);
         gift.rotation.set(0, entry.baseRotY, 0);
+        hinge.rotation.x = 0;
+        bowLoops[0].position.x = 0;
+        bowLoops[1].position.x = 0;
+        innerGlow.visible = openBeam.visible = false;
+        innerGlow.material.opacity = openBeam.material.opacity = 0;
         shadow.x = entry.baseX;
         shadow.y = -entry.baseZ;
         shadow.z = entry.baseShadowR;
@@ -3324,21 +3568,39 @@ function createWinterScene(THREE, renderer) {
       }
       if (liftEase > maxFloat) maxFloat = liftEase;
 
-      // Joyful spring hop + 360° flourish spin + ribbon shimmer when tapped in particle-tree mode.
+      // Physically open the gift box lid + illuminate golden interior glow so the whisper note visibly emerges from inside!
       let hop = 0;
-      let flourish = 0;
+      let openAmt = 0;
       let popGlow = 0;
       if (entry.popAge >= 0) {
         entry.popAge += step;
-        const p = clamp(entry.popAge / .95, 0, 1);
-        hop = .34 * Math.sin(p * Math.PI) * (1 - .25 * p) * liftEase;
-        flourish = TAU * (p * p * (3 - 2 * p));
-        popGlow = Math.sin(p * Math.PI) * liftEase;
-        if (entry.popAge >= .95) entry.popAge = -1;
+        const openIn = smoothstep(entry.popAge, 0, .32);
+        const closeOut = smoothstep(entry.popAge, 1.82, 2.45);
+        openAmt = openIn * (1 - closeOut) * liftEase;
+        hop = .24 * Math.sin(clamp(entry.popAge / .85, 0, 1) * Math.PI) * liftEase + .08 * openAmt;
+        popGlow = (smoothstep(entry.popAge, .06, .34) * (1 - smoothstep(entry.popAge, .95, 1.95))) * liftEase;
+        if (entry.popAge >= 2.48) entry.popAge = -1;
+      }
+      hinge.rotation.x = -1.78 * openAmt;
+      const bowPart = .055 * openAmt;
+      bowLoops[0].position.x = -bowPart;
+      bowLoops[1].position.x = bowPart;
+      innerGlow.visible = openBeam.visible = openAmt > .02;
+      if (innerGlow.visible) {
+        innerGlow.material.opacity = .92 * openAmt;
+        const beamWave = .75 + .25 * Math.sin(exploreAge * 4.2 + entry.bobPhase);
+        openBeam.material.opacity = (.52 * openAmt + .42 * popGlow) * beamWave;
+        openBeam.scale.set(
+          entry.width * (1.15 + .45 * popGlow),
+          entry.height * (1.45 + 1.15 * popGlow),
+          1
+        );
       }
 
       if (returnAge < 0) {
-        entry.spinAngle += entry.spinSpeed * liftEase * step;
+        // Gently steady the box while its lid is open so the opening animation is clearly visible.
+        const spinDamp = 1 - .72 * openAmt;
+        entry.spinAngle += entry.spinSpeed * liftEase * spinDamp * step;
         if (entry.spinAngle > Math.PI) entry.spinAngle -= TAU;
         if (entry.spinAngle < -Math.PI) entry.spinAngle += TAU;
       }
@@ -3350,11 +3612,12 @@ function createWinterScene(THREE, renderer) {
       const lz = lerp(entry.baseZ, entry.floatZ, liftEase);
       gift.position.set(lx, ly, lz);
 
-      // Dreamy zero-gravity tilt and gentle self-spin (smoothly unwinding to rest on return).
+      // Dreamy zero-gravity tilt (leveling slightly when opened so the glowing interior is easy to see).
+      const tiltScale = liftEase * (1 - .45 * openAmt);
       gift.rotation.set(
-        entry.tiltX * liftEase * (.55 + .45 * Math.sin(exploreAge * .92 + entry.bobPhase)),
-        entry.baseRotY + spinNow + flourish,
-        entry.tiltZ * liftEase * (.55 + .45 * Math.cos(exploreAge * .84 + entry.bobPhase * 1.3))
+        entry.tiltX * tiltScale * (.55 + .45 * Math.sin(exploreAge * .92 + entry.bobPhase)) + .16 * openAmt,
+        entry.baseRotY + spinNow,
+        entry.tiltZ * tiltScale * (.55 + .45 * Math.cos(exploreAge * .84 + entry.bobPhase * 1.3))
       );
 
       // Soften and widen ground shadow proportionally as each box rises off the snow.
@@ -3365,18 +3628,21 @@ function createWinterScene(THREE, renderer) {
       shadow.z = entry.baseShadowR * (1 + .75 * liftEase);
       shadow.w = 1 - .74 * liftEase;
 
-      // Subtle starlight glint on ribbons and box edges while levitating (brighter pulse when tapped).
-      ribbon.emissiveIntensity = .26 * liftEase + 1.45 * popGlow;
+      // Subtle starlight glint on ribbons and box edges while levitating (undiscovered gifts breathe gently to invite tapping).
+      const invitePulse = (!discoveredGifts.has(i) && returnAge < 0)
+        ? .13 * (.5 + .5 * Math.sin(exploreAge * 2.2 + entry.bobPhase)) * liftEase
+        : 0;
+      ribbon.emissiveIntensity = .26 * liftEase + invitePulse + 1.55 * popGlow;
       glint.visible = liftEase > .02;
-      glint.material.opacity = Math.min(1, .20 * liftEase + .58 * popGlow);
+      glint.material.opacity = Math.min(1, .20 * liftEase + invitePulse * 1.1 + .62 * popGlow);
 
-      // Update golden buoyancy stardust trailing beneath & around this floating gift box.
-      const ringBase = Math.max(entry.width, entry.depth) * .62 * (1 + .62 * popGlow);
+      // Update golden buoyancy stardust (rising upward out of the open box mouth when opened!).
+      const ringBase = Math.max(entry.width, entry.depth) * .62 * (1 + .58 * popGlow);
       for (let k = 0; k < dustPerGift; k++) {
         const phase = k * 2.39996 + entry.bobPhase + exploreAge * (.95 + .25 * (k % 3));
         const frac = (k + ((exploreAge * .45 + k * .19) % 1)) / dustPerGift;
         const r = ringBase * (.35 + .95 * (1 - frac * .55));
-        const dy = -.10 - frac * .62 + .18 * Math.sin(phase * 1.4);
+        const dy = lerp(-.10 - frac * .62, entry.height * .75 + frac * 1.35, openAmt) + .16 * Math.sin(phase * 1.4);
         floatDustPositions.setXYZ(
           dustIndex++,
           lx + Math.cos(phase) * r,
@@ -3469,6 +3735,7 @@ function createWinterScene(THREE, renderer) {
     const starBack = returnAge < 0 ? 0 : smoothstep(returnAge, 1.48, 1.88);
     const starPresence = clamp(1 - starGone + starBack, 0, 1);
     const tapFlash = exploreAge < 0 ? 0 : smoothstep(exploreAge, 0, .08) * (1 - smoothstep(exploreAge, .14, .42));
+    const finaleBoost = finaleAge >= 0 ? Math.sin(clamp(finaleAge / 3.2, 0, 1) * Math.PI) : 0;
     const breath = .5 + .5 * Math.sin(exploreAge * 1.6);
     star.visible = starPresence > .001;
     starMaterial.opacity = starPresence;
@@ -3478,8 +3745,8 @@ function createWinterScene(THREE, renderer) {
       starHalo.position.set(0, activeTreeDims.baseY + .936 * activeTreeDims.height, 0);
       if (palColors) starHalo.material.color.copy(palColors.halo);
       else starHalo.material.color.setHex(0xffc26e);
-      starHalo.material.opacity = (.28 + .07 * breath) * treeGlow;
-      starHalo.scale.setScalar((1.85 + .22 * breath) * (activeTreeDims.height / 8.5));
+      starHalo.material.opacity = (.28 + .07 * breath + .24 * finaleBoost) * treeGlow;
+      starHalo.scale.setScalar((1.85 + .22 * breath + .58 * finaleBoost) * (activeTreeDims.height / 8.5));
     } else {
       starHalo.position.copy(star.position);
       starHalo.material.color.setHex(0xffffff);
@@ -3491,8 +3758,8 @@ function createWinterScene(THREE, renderer) {
       particleCoreLight.color.copy(palColors.light);
       particleLowLight.color.copy(palColors.lowLight);
     }
-    particleCoreLight.intensity = (3.4 + .45 * breath) * treeGlow;
-    particleLowLight.intensity = (2.1 + .30 * breath) * treeGlow;
+    particleCoreLight.intensity = (3.4 + .45 * breath + 2.2 * finaleBoost) * treeGlow;
+    particleLowLight.intensity = (2.1 + .30 * breath + 1.3 * finaleBoost) * treeGlow;
   }
 
   function computeParticleTreeDims() {
@@ -3567,6 +3834,8 @@ function createWinterScene(THREE, renderer) {
     returnTime = 0;
     returnStartAngle = carouselAngle;
     returnTargetAngle = Math.round(carouselAngle / TAU) * TAU;
+    finalePending = -1;
+    finaleAge = -1;
     hideWhisper();
     syncModeButton();
     needsRender = true;
@@ -3577,6 +3846,8 @@ function createWinterScene(THREE, renderer) {
     exploreTime = -1;
     reformTime = -1;
     returnTime = -1;
+    finalePending = -1;
+    finaleAge = -1;
     hideWhisper();
     card.classList.remove('cinema-mode');
     starHalo.position.copy(star.position);
@@ -3639,6 +3910,14 @@ function createWinterScene(THREE, renderer) {
         if (!wasReady && reformTime >= .90) syncModeButton();
         const spinRamp = motion.matches ? 0 : smoothstep(reformTime, .15, 1.35);
         carouselAngle += particleSpinSpeed * spinRamp * step;
+        if (finalePending >= 0) {
+          finalePending -= step;
+          if (finalePending <= 0) triggerCollectorFinale();
+        }
+        if (finaleAge >= 0) {
+          finaleAge += step;
+          if (finaleAge > 3.4) finaleAge = -1;
+        }
       } else if (starShowPhase === 'returning') {
         returnTime += step;
         const rEase = smoothstep(returnTime, 0, 1.55);
@@ -3651,13 +3930,20 @@ function createWinterScene(THREE, renderer) {
       const palColors = starShow.updatePalette(delta);
       updateFloatingGifts(carouselAngle, exploreTime, returnTime, step);
       applyTreeDissolve(exploreTime, reformTime, returnTime, palColors);
-      const greetingDip = starShow.display(exploreTime, reformTime, carouselAngle, returnTime);
+      const greetingDip = starShow.display(exploreTime, reformTime, carouselAngle, returnTime, finaleAge);
       card.style.setProperty('--star-greeting', String(Math.max(0, 1 - greetingDip)));
       changed = !paused;
     }
-    if (whisperTime > 0) {
-      whisperTime = Math.max(0, whisperTime - delta);
-      if (!whisperTime) hideWhisper();
+    if (whisperStage !== 'idle') {
+      whisperElapsed += delta;
+      if (whisperStage === 'flying' && whisperElapsed >= 1.24) {
+        whisperBox.classList.remove('flying');
+        whisperStage = 'center';
+      } else if (whisperStage === 'center' && whisperElapsed >= whisperDockAt) {
+        dockWhisperToTop();
+      } else if (whisperStage === 'top' && whisperElapsed >= whisperHideAt) {
+        hideWhisper();
+      }
     }
     if (hintTime > 0) {
       hintTime = Math.max(0, hintTime - delta);
@@ -3694,9 +3980,11 @@ function createWinterScene(THREE, renderer) {
     const loosen = smoothstep(giftRise, 0, .36);
     const lifted = smoothstep(giftRise, .17, 1);
     const unfolded = smoothstep(readProgress, 0, 1);
-    surprise.hinge.rotation.x = -1.92 * smoothstep(giftRise, .10, .83);
-    surprise.bowLoops[0].position.x = -.07 * loosen;
-    surprise.bowLoops[1].position.x = .085 * loosen;
+    if (starShowPhase === 'idle') {
+      surprise.hinge.rotation.x = -1.92 * smoothstep(giftRise, .10, .83);
+      surprise.bowLoops[0].position.x = -.07 * loosen;
+      surprise.bowLoops[1].position.x = .085 * loosen;
+    }
     giftMarker.visible = sceneReady && starShowPhase === 'idle' && giftRise === 0 && !giftOpen;
     giftMarker.material.opacity = .14 + .43 * Math.pow(.5 + .5 * Math.sin(time * 2.2 - 1.2), 7);
 
@@ -3796,8 +4084,16 @@ function createWinterScene(THREE, renderer) {
           while (group && !giftTargets.has(group)) group = group.parent;
           const idx = gifts.findIndex(entry => entry.gift === group);
           if (idx >= 0) {
-            gifts[idx].popAge = 0;
-            showWhisper(giftWhispers[idx % giftWhispers.length]);
+            const entry = gifts[idx];
+            entry.popAge = 0;
+            discoveredGifts.add(idx);
+            entry.gift.updateMatrixWorld(true);
+            giftOriginVec.set(0, entry.height * 1.05, 0).applyMatrix4(entry.gift.matrixWorld);
+            showWhisper(giftWhispers[idx % giftWhispers.length], {index: idx, originWorld: giftOriginVec});
+            if (discoveredGifts.size === gifts.length && !finaleTriggered) {
+              finaleTriggered = true;
+              finalePending = 4.9;
+            }
             return;
           }
         }
@@ -4046,6 +4342,12 @@ function createWinterScene(THREE, renderer) {
     returnLetter();
     giftRise = readProgress = 0;
     sceneReady = false;
+    discoveredGifts.clear();
+    finaleTriggered = false;
+    finalePending = -1;
+    finaleAge = -1;
+    wishBornArr.fill(-999);
+    wishBornAttr.needsUpdate = true;
     setPureView(false);
     selectPalette(0, true);
     endStarShow();
@@ -4075,10 +4377,7 @@ function createWinterScene(THREE, renderer) {
       crownUniforms.clock.value = time;
       meteorUniforms.time.value = time;
       meteorUniforms.enabled.value = sceneReady && !motion.matches ? 1 : 0;
-      if (wishMeteorUniforms.wishAge.value >= 0) {
-        wishMeteorUniforms.wishAge.value += delta;
-        if (wishMeteorUniforms.wishAge.value > 1.35) wishMeteorUniforms.wishAge.value = -1;
-      }
+      wishMeteorUniforms.wishClock.value = time;
     }
     const interacting = updateInteractions(delta);
     let moving = false;
@@ -4102,7 +4401,7 @@ function createWinterScene(THREE, renderer) {
       }
       poseGift();
       renderer.render(scene, camera);
-      drawStarDust();
+      drawStarDust(delta);
       needsRender = moving;
     }
   }

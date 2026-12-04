@@ -6,10 +6,10 @@
   <meta name="theme-color" content="#0d1119">
   <meta name="description" content="A Christmas Eve scene with one luminous tree and a quiet snowfall. Drag to look around it.">
   <title>Merry Christmas 陳菓</title>
-  <link rel="stylesheet" href="style.css?v=16">
+  <link rel="stylesheet" href="style.css?v=20">
   <noscript><style>.scene-pending .greeting, .scene-pending .frame { opacity: 1; }</style></noscript>
   <script defer src="vendor/three.js"></script>
-  <script defer src="scene.js?v=45"></script>
+  <script defer src="scene.js?v=49"></script>
 </head>
 <body>
   <main>
@@ -29,10 +29,28 @@
     <p id="scene-error" class="scene-error" role="status" hidden>The 3D scene needs a browser with WebGL 2 enabled.</p>
     <noscript><p class="scene-error">Enable JavaScript to explore the tree.</p></noscript>
 
-    <div id="gift-whisper" class="gift-whisper" role="status" aria-live="polite" aria-hidden="true">
-      <span class="whisper-mark" aria-hidden="true">✧</span>
-      <p id="gift-whisper-text"></p>
-    </div>
+    <div id="whisper-scrim" class="whisper-scrim" aria-hidden="true"></div>
+
+    <aside id="gift-whisper" class="gift-whisper" role="status" aria-live="polite" aria-hidden="true">
+      <div class="whisper-flip">
+        <div class="whisper-back" aria-hidden="true">
+          <span class="whisper-back-star">✧</span>
+          <span class="whisper-back-label">FOR 陳菓</span>
+        </div>
+        <div class="whisper-card">
+          <div class="whisper-sheen" aria-hidden="true"></div>
+          <div class="whisper-head">
+            <span class="whisper-mark" aria-hidden="true">✧</span>
+            <span id="gift-whisper-meta" class="whisper-meta">NO.01 / 07 · FOR 陳菓</span>
+            <span class="whisper-mark" aria-hidden="true">✧</span>
+          </div>
+          <p id="gift-whisper-text"></p>
+          <div id="whisper-stars" class="whisper-stars" aria-hidden="true">
+            <i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+          </div>
+        </div>
+      </div>
+    </aside>
 
     <div id="palette-bar" class="palette-bar" role="radiogroup" aria-label="Particle tree color theme" aria-hidden="true">
       <button type="button" class="palette-dot" data-palette="0" role="radio" aria-checked="true" aria-label="Emerald &amp; Gold" title="翡翠暖金"></button>
