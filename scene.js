@@ -2372,24 +2372,48 @@ function createWinterScene(THREE, renderer) {
   wishMeteor.renderOrder = -3.8;
   scene.add(wishMeteor);
 
-  // Hidden 7-star Celestial Crown constellation in the upper aurora sky (illuminates on 7/7 gift collection).
+  // Hidden Gemini (双子座) true astronomical constellation in the upper aurora sky (illuminates on 7/7 gift collection).
   const constellationGroup = new THREE.Group();
-  constellationGroup.name = 'Hidden crown constellation';
-  const crownCoords = [
-    [-.105, .086], // 0: far-left base
-    [-.122, .126], // 1: left spire
-    [-.050, .100], // 2: inner-left valley
-    [ .000, .142], // 3: central zenith star
-    [ .050, .100], // 4: inner-right valley
-    [ .122, .126], // 5: right spire
-    [ .105, .086], // 6: far-right base
+  constellationGroup.name = 'Hidden Gemini constellation';
+  // Real Right Ascension (hours), Declination (deg), visual weight, and warmth (0: blue-white Castor, 1: warm gold Pollux).
+  const geminiStars = [
+    [7.76, 28.0, 1.00, 1.00], //  0: Pollux (β Gem, brightest, warm golden)
+    [7.58, 31.9,  .94,  .18], //  1: Castor (α Gem, bright diamond blue-white)
+    [7.74, 24.4,  .56,  .70], //  2: κ Gem (Pollux outer arm)
+    [7.60, 27.0,  .48,  .72], //  3: υ Gem (Pollux chest)
+    [7.43, 27.8,  .52,  .68], //  4: ι Gem (joined hands / bridge)
+    [7.18, 30.2,  .48,  .62], //  5: τ Gem (Castor shoulder)
+    [6.88, 34.0,  .56,  .28], //  6: θ Gem (Castor raised arm)
+    [7.34, 22.0,  .60,  .52], //  7: δ Gem (Wasat, Pollux waist)
+    [7.07, 20.6,  .56,  .75], //  8: ζ Gem (Mekbuda, Pollux knee)
+    [6.63, 16.4,  .84,  .24], //  9: γ Gem (Alhena, Pollux bright foot)
+    [7.30, 16.5,  .54,  .36], // 10: λ Gem (Pollux inner leg)
+    [6.75, 12.9,  .58,  .56], // 11: ξ Gem (Alzirr, Pollux lower foot)
+    [6.73, 25.1,  .68,  .84], // 12: ε Gem (Mebsuta, Castor waist)
+    [6.38, 22.5,  .70,  .88], // 13: μ Gem (Tejat, Castor foot)
+    [6.25, 22.5,  .60,  .84], // 14: η Gem (Propus, Castor toe)
+    [6.48, 20.2,  .48,  .30], // 15: ν Gem (Castor inner foot)
   ];
-  const crownPoints = crownCoords.map(([yaw, elev]) => {
+  const geminiTilt = -16 * Math.PI / 180;
+  const gtCos = Math.cos(geminiTilt);
+  const gtSin = Math.sin(geminiTilt);
+  const crownPoints = geminiStars.map(([ra, dec]) => {
+    const dx = -(ra - 7.05) * 13.7;
+    const dy = dec - 23.5;
+    const rx = dx * gtCos - dy * gtSin;
+    const ry = dx * gtSin + dy * gtCos;
+    const yaw = rx * .0045 - .006;
+    const elev = .150 + ry * .0042;
     const r = 205;
     const ce = Math.cos(elev);
     return new THREE.Vector3(Math.sin(yaw) * ce * r, Math.sin(elev) * r, -Math.cos(yaw) * ce * r);
   });
-  const crownEdges = [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6], [0, 2], [2, 4], [4, 6]];
+  // Classic Gemini stick figure: Castor twin -> joined hands -> Pollux twin.
+  const crownEdges = [
+    [6, 5], [5, 1], [5, 12], [12, 13], [13, 14], [12, 15],
+    [1, 0], [5, 4], [4, 3],
+    [0, 3], [3, 2], [3, 7], [7, 8], [8, 9], [7, 10], [10, 11],
+  ];
   const edgePositions = [];
   const edgeProgress = [];
   crownEdges.forEach(([a, b], idx) => {
@@ -2426,7 +2450,7 @@ function createWinterScene(THREE, renderer) {
         float traced = 1.0 - smoothstep(draw - .06, draw + .02, vProg);
         float shimmer = .78 + .22 * sin(time * 2.6 + vProg * 14.0);
         vec3 color = mix(vec3(.82, .91, 1.0), vec3(1.0, .92, .72), .68);
-        gl_FragColor = vec4(color, reveal * traced * shimmer * .72);
+        gl_FragColor = vec4(color, reveal * traced * shimmer * .70);
       }
     `,
   }));
@@ -2437,29 +2461,41 @@ function createWinterScene(THREE, renderer) {
   crownStarGeo.setAttribute('starSeed', new THREE.Float32BufferAttribute(
     crownPoints.map((_, i) => i / (crownPoints.length - 1)), 1
   ));
+  crownStarGeo.setAttribute('starWeight', new THREE.Float32BufferAttribute(
+    geminiStars.map(s => s[2]), 1
+  ));
+  crownStarGeo.setAttribute('starWarm', new THREE.Float32BufferAttribute(
+    geminiStars.map(s => s[3]), 1
+  ));
   const crownStars = new THREE.Points(crownStarGeo, new THREE.ShaderMaterial({
     uniforms: constellationUniforms, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
     vertexShader: `
       uniform float reveal, time, density;
-      attribute float starSeed;
-      varying float vAlpha, vBright;
+      attribute float starSeed, starWeight, starWarm;
+      varying float vAlpha, vBright, vWarm, vWeight;
       void main() {
-        float pulse = .82 + .18 * sin(time * 2.2 + starSeed * 19.0);
+        float pulse = .84 + .16 * sin(time * 2.2 + starSeed * 19.0);
         vBright = reveal;
-        gl_PointSize = density * mix(3.4, 14.5, reveal) * pulse;
-        vAlpha = mix(.28, 1.0, reveal) * pulse;
+        vWarm = starWarm;
+        vWeight = starWeight;
+        float baseSz = mix(2.2, 4.2, starWeight);
+        float litSz = mix(7.2, 16.5, starWeight);
+        gl_PointSize = density * mix(baseSz, litSz, reveal) * pulse;
+        vAlpha = mix(.22 + .18 * starWeight, .78 + .22 * starWeight, reveal) * pulse;
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
       }
     `,
     fragmentShader: `
-      varying float vAlpha, vBright;
+      varying float vAlpha, vBright, vWarm, vWeight;
       void main() {
         vec2 p = abs(gl_PointCoord * 2.0 - 1.0);
         float r = length(p);
         float core = exp(-5.0 * r * r) * (1.0 - smoothstep(.60, 1.0, r));
-        float rays = exp(-15.0 * min(p.x, p.y)) * (1.0 - smoothstep(.12, 1.0, r)) * (.35 + .65 * vBright);
-        vec3 color = mix(vec3(.88, .94, 1.0), vec3(1.0, .93, .74), .55 + .35 * vBright);
-        gl_FragColor = vec4(color, min(1.0, core + .72 * rays) * vAlpha);
+        float rays = exp(-15.0 * min(p.x, p.y)) * (1.0 - smoothstep(.12, 1.0, r)) * (.24 + .76 * vBright) * (.55 + .45 * vWeight);
+        vec3 coolStar = vec3(.84, .93, 1.0);
+        vec3 warmStar = vec3(1.0, .89, .64);
+        vec3 color = mix(coolStar, warmStar, vWarm);
+        gl_FragColor = vec4(color, min(1.0, core + .76 * rays) * vAlpha);
       }
     `,
   }));
