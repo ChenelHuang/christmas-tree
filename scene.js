@@ -340,26 +340,46 @@ const treeDissolveChunk = `
   }
 `;
 
-function addEvergreen(THREE, scene, openingUniform, dissolveUniforms, positionAlong, crownRadius) {
+function addEvergreen(THREE, scene, openingUniform, dissolveUniforms, clockUniform, warmthUniform, positionAlong, crownRadius) {
   // Reuse the previous tree's seed and needle geometry.
   const random = seededRandom(214032);
-  function fadingMaterial(material) {
+  function fadingMaterial(material, swayAmount = 0) {
     material.alphaHash = true;
     material.onBeforeCompile = shader => {
       shader.uniforms.evergreenTime = openingUniform;
       shader.uniforms.exploreAge = dissolveUniforms.explore;
       shader.uniforms.reformAge = dissolveUniforms.reform;
-      shader.vertexShader = 'varying vec3 vEvergreenPoint;\n' + shader.vertexShader.replace(
-        '#include <project_vertex>', `
-        #include <project_vertex>
-        vEvergreenPoint = (modelMatrix * vec4(transformed, 1.0)).xyz;
+      shader.uniforms.evergreenClock = clockUniform;
+      shader.uniforms.evergreenWarmth = warmthUniform;
+      shader.uniforms.swayAmount = {value: swayAmount};
+      shader.vertexShader = 'uniform float evergreenClock, swayAmount;\nvarying vec3 vEvergreenPoint;\n' + shader.vertexShader
+        .replace('#include <begin_vertex>', `
+          #include <begin_vertex>
+          if (swayAmount > 0.0) {
+            float tipSway = smoothstep(.35, 2.55, length(transformed.xz)) * smoothstep(.55, 6.9, transformed.y) * swayAmount;
+            float swayPhase = evergreenClock * 1.12 + transformed.y * .85 + transformed.x * .55 + transformed.z * .65;
+            transformed.x += sin(swayPhase) * .022 * tipSway;
+            transformed.z += cos(swayPhase * .86) * .018 * tipSway;
+          }
+        `)
+        .replace('#include <project_vertex>', `
+          #include <project_vertex>
+          vEvergreenPoint = (modelMatrix * vec4(transformed, 1.0)).xyz;
         `);
       shader.fragmentShader = winterReveal + treeDissolveChunk
-        + '\nuniform float evergreenTime, exploreAge, reformAge; varying vec3 vEvergreenPoint;\n'
+        + '\nuniform float evergreenTime, exploreAge, reformAge, evergreenWarmth; varying vec3 vEvergreenPoint;\n'
         + shader.fragmentShader
           .replace('#include <emissivemap_fragment>', `
             #include <emissivemap_fragment>
-            totalEmissiveRadiance += vec3(.88, .66, .28) * treeChargeGlow(vEvergreenPoint, exploreAge)
+            // Moonlit silver-blue frost rim around outer boughs + warm honey subsurface glow from interior fairy lights.
+            vec3 crownN = normalize(vec3(vEvergreenPoint.x, .16 * (vEvergreenPoint.y - 2.6), vEvergreenPoint.z) + vec3(.0001));
+            vec3 crownEye = normalize(cameraPosition - vEvergreenPoint);
+            float moonRim = pow(1.0 - max(dot(crownN, crownEye), 0.0), 2.8) * smoothstep(.55, 7.1, vEvergreenPoint.y);
+            float crownShell = max(.25, .055 + 2.72 * pow(max(0.0, (7.05 - vEvergreenPoint.y) / 6.42), .87));
+            float innerDepth = exp(-2.1 * clamp(length(vEvergreenPoint.xz) / crownShell, 0.0, 1.0));
+            totalEmissiveRadiance += vec3(.070, .108, .168) * moonRim * (.35 + .65 * evergreenWarmth)
+              + vec3(.125, .072, .028) * innerDepth * evergreenWarmth * smoothstep(.45, 1.35, vEvergreenPoint.y)
+              + vec3(.88, .66, .28) * treeChargeGlow(vEvergreenPoint, exploreAge)
               + vec3(.62, .46, .22) * treeDissolveRim(vEvergreenPoint, exploreAge, reformAge);
           `)
           .replace('#include <alphahash_fragment>', `
@@ -470,7 +490,7 @@ function addEvergreen(THREE, scene, openingUniform, dissolveUniforms, positionAl
   const foliage = new THREE.BufferGeometry();
   foliage.setAttribute('position', new THREE.Float32BufferAttribute(needles, 3));
   foliage.setAttribute('color', new THREE.Float32BufferAttribute(needleColors, 3));
-  const foliageMesh = new THREE.Mesh(foliage, fadingMaterial(new THREE.MeshLambertMaterial({vertexColors: true, side: THREE.DoubleSide})));
+  const foliageMesh = new THREE.Mesh(foliage, fadingMaterial(new THREE.MeshLambertMaterial({vertexColors: true, side: THREE.DoubleSide}), 1.0));
   scene.add(foliageMesh);
   return {hooks, foliage, foliageMesh, bark};
 }
@@ -897,7 +917,7 @@ function addWinterBackdrop(THREE, scene, nightLight) {
   }
   fir.closePath();
   const pines = new THREE.InstancedMesh(new THREE.ShapeGeometry(fir), new THREE.ShaderMaterial({
-    uniforms: {nightLight}, side: THREE.DoubleSide, transparent: true, depthWrite: false,
+    uniforms: {nightLight, time: skyUniforms.time}, side: THREE.DoubleSide, transparent: true, depthWrite: false,
     vertexShader: `
       varying vec3 world;
       varying float height;
@@ -915,7 +935,7 @@ function addWinterBackdrop(THREE, scene, nightLight) {
       }
     `,
     fragmentShader: `
-      uniform float nightLight;
+      uniform float nightLight, time;
       varying vec3 world;
       varying float height;
       ${winterSkyColor}
@@ -924,10 +944,14 @@ function addWinterBackdrop(THREE, scene, nightLight) {
         float haze = mix(.12, .86, smoothstep(49.0, 151.0, length(ray)));
         haze = mix(haze, .91, .63 * (1.0 - smoothstep(0.0, .44, height)));
         vec3 sky = winterSky(normalize(ray).y, nightLight);
-        float mist = forestMist(world.xz) * (1.0 - smoothstep(.25, 3.36, world.y));
+        // Slow drifting low-lying winter mist sliding softly across the distant pine roots.
+        vec2 driftPos = world.xz + vec2(time * .62, -time * .24);
+        float mist = forestMist(driftPos) * (1.0 - smoothstep(.25, 3.65, world.y));
+        float lowVeil = smoothstep(.42, 0.0, height)
+          * (.52 + .48 * sin(world.x * .055 - time * .16 + world.z * .045));
         vec3 color = mix(sky * .33, sky, haze);
-        color += vec3(.007, .011, .020) * mist * nightLight;
-        gl_FragColor = vec4(color, smoothstep(.02, .39, height) * (1.0 - .38 * mist));
+        color += vec3(.009, .014, .024) * (mist + .55 * lowVeil) * nightLight;
+        gl_FragColor = vec4(color, smoothstep(.02, .39, height) * (1.0 - .36 * mist));
         #include <colorspace_fragment>
       }
     `,
@@ -964,7 +988,7 @@ const PARTICLE_PALETTES = [
     floorA: 0xffbd6b, floorB: 0xffedc2,
     baubleTint: 0xffdbbd, baubleMix: .18,
     light: 0xffcf8a, lowLight: 0xffb86c, halo: 0xffc26e,
-    auroraA: [.024, .184, .177], auroraB: [.111, .055, .239], snowTint: [1.0, .89, .70],
+    auroraA: [.024, .184, .177], auroraB: [.111, .055, .239], snowTint: [1.0, .89, .70], groundTint: [.345, .250, .231],
   },
   { // 1: Champagne Rose Gold (香槟玫瑰金)
     coreA: 0x943b55, coreB: 0xd97d92,
@@ -974,7 +998,7 @@ const PARTICLE_PALETTES = [
     floorA: 0xf5b0a8, floorB: 0xffe9d6,
     baubleTint: 0xffd1d9, baubleMix: .42,
     light: 0xffc2b0, lowLight: 0xe8948e, halo: 0xffbfa8,
-    auroraA: [.215, .072, .128], auroraB: [.155, .058, .210], snowTint: [1.0, .84, .87],
+    auroraA: [.215, .072, .128], auroraB: [.155, .058, .210], snowTint: [1.0, .84, .87], groundTint: [.355, .215, .250],
   },
   { // 2: Nordic Glacier Blue (北欧冰蓝)
     coreA: 0x1c5287, coreB: 0x5aa6db,
@@ -984,7 +1008,7 @@ const PARTICLE_PALETTES = [
     floorA: 0x99d6ff, floorB: 0xeaf6ff,
     baubleTint: 0xc4e6ff, baubleMix: .48,
     light: 0xa6d8ff, lowLight: 0x7ab4e8, halo: 0xcce8ff,
-    auroraA: [.026, .148, .265], auroraB: [.058, .085, .275], snowTint: [.82, .94, 1.0],
+    auroraA: [.026, .148, .265], auroraB: [.058, .085, .275], snowTint: [.82, .94, 1.0], groundTint: [.185, .265, .365],
   },
   { // 3: Candlelight Pure Gold (烛光纯金)
     coreA: 0x8f5b1d, coreB: 0xdba144,
@@ -994,7 +1018,7 @@ const PARTICLE_PALETTES = [
     floorA: 0xffc96b, floorB: 0xfff0c2,
     baubleTint: 0xffe0a3, baubleMix: .52,
     light: 0xffd17a, lowLight: 0xebb054, halo: 0xffd27a,
-    auroraA: [.205, .125, .042], auroraB: [.142, .062, .165], snowTint: [1.0, .91, .64],
+    auroraA: [.205, .125, .042], auroraB: [.142, .062, .165], snowTint: [1.0, .91, .64], groundTint: [.380, .285, .178],
   },
 ];
 
@@ -1181,6 +1205,20 @@ function addStarTreeShow(THREE, scene, focalPixels, topper, gift, treeSource) {
       .038 + .046 * random(), 5);
   }
 
+  // Delicate ascending star-mist motes gently drifting upward off the luminous particle tree crown.
+  for (let i = 0; i < 160; i++) {
+    const src = outerTips[i % outerTips.length];
+    const turn = random() * TAU;
+    const h = random();
+    const r = normalizedRadius(h) * (.82 + .42 * random());
+    const radialLen = Math.hypot(src[0], src[2]) || 1;
+    particle(Math.cos(turn) * r, .04 + h * .88, Math.sin(turn) * r,
+      src[0], src[1], src[2],
+      (src[0] / radialLen) * .30, .26, (src[2] / radialLen) * .30,
+      1.0, .90, .74,
+      .026 + .034 * random(), 6);
+  }
+
   const scatter = new THREE.BufferAttribute(new Float32Array(points.length), 3);
   scatter.setUsage(THREE.DynamicDrawUsage);
   const geometry = new THREE.BufferGeometry();
@@ -1211,6 +1249,7 @@ function addStarTreeShow(THREE, scene, focalPixels, topper, gift, treeSource) {
     auroraA: new THREE.Color().setRGB(...initialPal.auroraA),
     auroraB: new THREE.Color().setRGB(...initialPal.auroraB),
     snowTint: new THREE.Color().setRGB(...initialPal.snowTint),
+    groundTint: new THREE.Color().setRGB(...initialPal.groundTint),
   };
   const paletteCurrent = {
     light: new THREE.Color(initialPal.light),
@@ -1219,6 +1258,7 @@ function addStarTreeShow(THREE, scene, focalPixels, topper, gift, treeSource) {
     auroraA: new THREE.Color().setRGB(...initialPal.auroraA),
     auroraB: new THREE.Color().setRGB(...initialPal.auroraB),
     snowTint: new THREE.Color().setRGB(...initialPal.snowTint),
+    groundTint: new THREE.Color().setRGB(...initialPal.groundTint),
   };
   const uniforms = {
     focalPixels, exploreAge: {value: -1}, reformAge: {value: -1}, returnAge: {value: -1}, spinAngle: {value: 0},
@@ -1249,7 +1289,7 @@ function addStarTreeShow(THREE, scene, focalPixels, topper, gift, treeSource) {
       attribute vec3 homePosition, homeColor, burstDir, scatterPosition;
       attribute vec4 appearance;
       varying vec3 tint;
-      varying float strength, sparkle, bokeh;
+      varying float strength, sparkle, bokeh, sharpness;
       ${treeDissolveChunk}
       void main() {
         float seed = appearance.y;
@@ -1258,7 +1298,8 @@ function addStarTreeShow(THREE, scene, focalPixels, topper, gift, treeSource) {
         float isBauble = step(1.5, kind) * (1.0 - step(2.5, kind));
         float isTopper = step(2.5, kind) * (1.0 - step(3.5, kind));
         bokeh = step(3.5, kind) * (1.0 - step(4.5, kind));
-        float isFloor = step(4.5, kind);
+        float isFloor = step(4.5, kind) * (1.0 - step(5.5, kind));
+        float isRise = step(5.5, kind);
 
         float detachAt = treeDetachAt(homePosition);
 
@@ -1315,10 +1356,18 @@ function addStarTreeShow(THREE, scene, focalPixels, topper, gift, treeSource) {
 
         // Exact Y-axis rotation locked to the floating gift carousel, scaled directly to viewport height.
         mat2 turn = mat2(cos(spinAngle), -sin(spinAngle), sin(spinAngle), cos(spinAngle));
+        float riseLife = fract(position.y + exploreAge * (.048 + .036 * seed));
+        float riseFade = smoothstep(0.0, .18, riseLife) * (1.0 - smoothstep(.62, 1.0, riseLife));
+        vec3 basePos = position;
+        if (isRise > .5) {
+          float riseR = pow(max(0.0, 1.0 - .92 * riseLife), .89) * (.92 + .36 * seed) + .08 * riseLife;
+          float riseAng = atan(position.z, position.x) + riseLife * 1.45;
+          basePos = vec3(cos(riseAng) * riseR, .04 + .92 * riseLife, sin(riseAng) * riseR);
+        }
         vec3 treePoint = vec3(
-          position.x * treeRadius,
-          treeBaseY + position.y * treeHeight,
-          position.z * treeRadius
+          basePos.x * treeRadius,
+          treeBaseY + basePos.y * treeHeight,
+          basePos.z * treeRadius
         );
         treePoint.xz = turn * treePoint.xz;
         treePoint.y += .028 * sin(exploreAge * 1.15 + seed * 37.0) * gather;
@@ -1339,7 +1388,7 @@ function addStarTreeShow(THREE, scene, focalPixels, topper, gift, treeSource) {
           point = mix(point, homePosition, backEase) + backSwirl;
           float reformAt = treeReformAt(homePosition);
           backFade = 1.0 - smoothstep(reformAt + .02, reformAt + .26, returnAge);
-          backFade *= 1.0 - max(bokeh, isFloor) * smoothstep(.15, .88, returnAge);
+          backFade *= 1.0 - max(max(bokeh, isFloor), isRise) * smoothstep(.15, .88, returnAge);
         }
 
         // Subtle fingertip/cursor stardust breeze across the formed rotating particle tree.
@@ -1384,9 +1433,12 @@ function addStarTreeShow(THREE, scene, focalPixels, topper, gift, treeSource) {
         float climbWave = isGarland * pow(.5 + .5 * sin(position.y * 18.0 - exploreAge * 2.5 + seed * 3.0), 4.0) * gather * (1.0 - backFlight);
         strength = born * backFade * embedded * twinkle * mix(.76, 1.0, step(.5, kind)) * mix(1.0, 1.18, gather);
         strength *= (1.0 + .38 * detachPulse + .55 * wake + .72 * treeWake + .45 * climbWave + .85 * finaleWave + .58 * finaleAfterglow);
+        float closeCrisp = smoothstep(14.5, 6.2, -eye.z);
+        sharpness = (1.0 - bokeh) * clamp(.35 + .45 * closeCrisp + .35 * isTopper + .25 * isRise, 0.0, 1.0);
         strength *= mix(1.0, .54, isTopper * gather * (1.0 - backFlight));
         strength *= mix(1.0, .34 * (1.0 - .30 * gather), bokeh);
         strength *= mix(1.0, .62 * (.65 + .35 * sin(exploreAge * 1.4 + seed * 19.0)), isFloor);
+        strength *= mix(1.0, .74 * riseFade * gather, isRise);
         sparkle = clamp(step(.83, seed) * (1.0 - bokeh) * mix(.58, 1.0, step(.5, kind))
           + isBauble * popFlash * .95 + wake * .65 + treeWake * .88 + climbWave * .60
           + isTopper * .22 * gather + finaleWave * .92 + finaleAfterglow * .78, 0.0, 1.0);
@@ -1405,6 +1457,7 @@ function addStarTreeShow(THREE, scene, focalPixels, topper, gift, treeSource) {
         formed = mix(formed, mix(homeColor, palBaubleTint, palBaubleMix), isBauble);
         formed = mix(formed, starGold, isTopper);
         formed = mix(formed, floorGold, isFloor);
+        formed = mix(formed, mix(frostedTip, starGold, .55), isRise);
 
         vec3 seaTint = mix(homeColor, mix(homeColor, gold, mix(.34, .12, isBauble)), burst * (1.0 - gather));
         seaTint = mix(seaTint, vec3(1.0, .93, .76), wake * .55 + isBauble * popFlash * .25);
@@ -1417,13 +1470,15 @@ function addStarTreeShow(THREE, scene, focalPixels, topper, gift, treeSource) {
     `,
     fragmentShader: `
       varying vec3 tint;
-      varying float strength, sparkle, bokeh;
+      varying float strength, sparkle, bokeh, sharpness;
       void main() {
         vec2 p = abs(gl_PointCoord * 2.0 - 1.0);
         float radius = length(p);
-        float core = exp(-mix(4.3, 2.2, bokeh) * radius * radius) * (1.0 - smoothstep(.65, 1.0, radius));
-        float rays = exp(-14.0 * min(p.x, p.y)) * (1.0 - smoothstep(.15, 1.0, radius));
-        gl_FragColor = vec4(tint, strength * min(1.0, core + .48 * sparkle * rays));
+        float coreFalloff = mix(mix(4.3, 6.4, sharpness), 2.2, bokeh);
+        float core = exp(-coreFalloff * radius * radius) * (1.0 - smoothstep(.65, 1.0, radius));
+        float diamond = exp(-12.5 * radius) * .35 * sharpness;
+        float rays = exp(-mix(14.0, 19.0, sharpness) * min(p.x, p.y)) * (1.0 - smoothstep(.14, 1.0, radius));
+        gl_FragColor = vec4(tint, strength * min(1.0, core + diamond + .52 * sparkle * rays));
       }
     `,
   }));
@@ -1540,6 +1595,7 @@ function addStarTreeShow(THREE, scene, focalPixels, topper, gift, treeSource) {
     paletteTargets.auroraA.setRGB(...targetPalette.auroraA);
     paletteTargets.auroraB.setRGB(...targetPalette.auroraB);
     paletteTargets.snowTint.setRGB(...targetPalette.snowTint);
+    paletteTargets.groundTint.setRGB(...targetPalette.groundTint);
     if (immediate) updatePalette(10);
   }
 
@@ -1563,6 +1619,7 @@ function addStarTreeShow(THREE, scene, focalPixels, topper, gift, treeSource) {
     paletteCurrent.auroraA.lerp(paletteTargets.auroraA, rate);
     paletteCurrent.auroraB.lerp(paletteTargets.auroraB, rate);
     paletteCurrent.snowTint.lerp(paletteTargets.snowTint, rate);
+    paletteCurrent.groundTint.lerp(paletteTargets.groundTint, rate);
     return paletteCurrent;
   }
 
@@ -1795,7 +1852,8 @@ function createWinterScene(THREE, renderer) {
   crestDust.renderOrder = 2;
   scene.add(crestDust);
   const treeDissolve = {explore: {value: -1}, reform: {value: -1}};
-  const {hooks: branchHooks, foliage, foliageMesh, bark} = addEvergreen(THREE, scene, crownUniforms.opening, treeDissolve, positionAlong, crownRadius);
+  const groundLight = {value: 0};
+  const {hooks: branchHooks, foliage, foliageMesh, bark} = addEvergreen(THREE, scene, crownUniforms.opening, treeDissolve, crownUniforms.clock, groundLight, positionAlong, crownRadius);
 
   const glows = [];
   const thread = [];
@@ -1980,7 +2038,9 @@ function createWinterScene(THREE, renderer) {
         float centerGlow = pow(glowFacing, 3.5);
         float glazedRim = pow(1.0 - facing, 3.4) * smoothstep(.01, .22, facing);
         float rimLight = .45 + .55 * max(dot(normal, normalize(vec3(-.36, .82, .42))), 0.0);
-        totalEmissiveRadiance *= .20 + .53 * centerGlow + .25 * pow(glowFacing, 1.35) + .30 * glazedRim * rimLight;
+        float glassSpec = pow(max(dot(normal, normalize(glassEye + vec3(-.28, .62, .45))), 0.0), 34.0);
+        totalEmissiveRadiance *= .20 + .53 * centerGlow + .25 * pow(glowFacing, 1.35) + .36 * glazedRim * rimLight;
+        totalEmissiveRadiance += vec3(1.0, .95, .86) * (.22 * glassSpec + .14 * glazedRim * rimLight);
       `);
     };
     const capGold = gold.clone();
@@ -2504,14 +2564,20 @@ function createWinterScene(THREE, renderer) {
   constellationGroup.add(crownLines, crownStars);
   constellationGroup.rotation.y = home.azimuth;
   scene.add(constellationGroup);
-  const groundLight = {value: 0};
   const gifts = [];
   const giftShadows = [];
   const giftGroup = new THREE.Group();
   giftGroup.name = 'Gift carousel';
   scene.add(giftGroup);
+  const groundUniforms = {
+    giftShadows: {value: giftShadows},
+    nightLight,
+    groundLight,
+    time: skyUniforms.time,
+    groundTint: {value: new THREE.Color().setRGB(.345, .250, .231)},
+  };
   const ground = new THREE.Mesh(new THREE.CircleGeometry(228, 96), new THREE.ShaderMaterial({
-    uniforms: {giftShadows: {value: giftShadows}, nightLight, groundLight},
+    uniforms: groundUniforms,
     vertexShader: `
       varying vec2 terrain;
       void main() {
@@ -2521,7 +2587,8 @@ function createWinterScene(THREE, renderer) {
     `,
     fragmentShader: `
       uniform vec4 giftShadows[7];
-      uniform float nightLight, groundLight;
+      uniform float nightLight, groundLight, time;
+      uniform vec3 groundTint;
       varying vec2 terrain;
       ${winterSkyColor}
       float hash(vec2 p) {
@@ -2542,19 +2609,23 @@ function createWinterScene(THREE, renderer) {
       void main() {
         vec3 ray = vec3(terrain.x, -.09, -terrain.y) - cameraPosition;
         float viewDistance = length(ray);
+        vec3 viewDir = ray / max(viewDistance, .001);
         float radius = length(terrain);
         vec2 toTree = vec2(-.65, -1.42) - terrain;
         float warmth = exp(-.39 * length(toTree * vec2(.79, .9)));
-        float shadow = .59 * exp(-.44 * radius * radius);
+        float shadow = .59 * exp(-.44 * radius * radius) + .16 * exp(-2.2 * radius * radius);
         for (int i = 0; i < 7; i++) {
           vec2 offset = (terrain - giftShadows[i].xy) / giftShadows[i].z;
           float distanceSquared = dot(offset, offset);
-          float giftShadow = .39 * exp(-.94 * distanceSquared) + .29 * exp(-3.2 * distanceSquared);
+          float giftShadow = .39 * exp(-.94 * distanceSquared)
+            + .30 * exp(-3.2 * distanceSquared)
+            + .22 * exp(-8.5 * distanceSquared);
           shadow = max(shadow, giftShadows[i].w * giftShadow);
         }
+        shadow = min(shadow, .86);
 
         float drifts = snowSurface(terrain * .18).x - .5;
-        vec3 coolSnow = vec3(.051, .060, .098) + drifts * .012;
+        vec3 coolSnow = vec3(.051, .060, .098) + drifts * .014;
         vec3 darkSnow = (vec3(.0050, .0085, .017) + drifts * vec3(.004, .006, .009)) * (1.0 - .4 * shadow);
         float bouncedLight = smoothstep(.05 + .13 * (1.0 - warmth), .94, groundLight);
         float lamplight = smoothstep(0.0, .90, groundLight) * warmth;
@@ -2565,22 +2636,35 @@ function createWinterScene(THREE, renderer) {
         float fineDetail = 1.0 - smoothstep(.28, .90, footprint * 8.6);
         vec2 lightDirection = toTree / max(length(toTree), .20);
         float windPacked = snowSurface(terrain * 2.6 + vec2(17.4, 13.2)).x - .5;
-        float grainShade = .084 * windPacked * (1.0 - smoothstep(.10, .33, footprint))
-          + .065 * (powder.x - .5) * fineDetail
-          + .097 * dot(powder.yz, lightDirection) * fineDetail * lamplight;
+        float grainShade = .088 * windPacked * (1.0 - smoothstep(.10, .33, footprint))
+          + .068 * (powder.x - .5) * fineDetail
+          + .102 * dot(powder.yz, lightDirection) * fineDetail * lamplight;
+
+        // View-dependent diamond powder-snow micro-sparkle (twinkles delicately as the camera orbits or breathes).
         vec2 crystalCell = terrain * 22.0;
         float crystal = hash(floor(crystalCell));
-        float grainGlint = smoothstep(.982, 1.0, crystal)
+        float glintPhase = hash(floor(crystalCell) + vec2(3.1, 7.7)) * 6.283185;
+        float viewSparkle = pow(.5 + .5 * sin(glintPhase + dot(viewDir.xz, vec2(26.0, 19.0)) + time * .48), 5.0);
+        float grainGlint = smoothstep(.980, 1.0, crystal)
           * (1.0 - smoothstep(.05, .32, length(fract(crystalCell) - .5)))
           * (1.0 - smoothstep(.28, .80, footprint * 22.0));
+        vec2 microCell = terrain * 42.0;
+        float micro = hash(floor(microCell));
+        float microAngle = pow(.5 + .5 * sin(micro * 47.0 + dot(viewDir.xz, vec2(38.0, -29.0)) - time * .38), 7.0);
+        float microGlint = smoothstep(.968, 1.0, micro)
+          * (1.0 - smoothstep(.04, .34, length(fract(microCell) - .5)))
+          * (1.0 - smoothstep(.24, .78, footprint * 42.0)) * microAngle;
+
         vec3 snow = mix(darkSnow, coolSnow * (1.0 - shadow), bouncedLight)
-          + (vec3(.345, .250, .231) - coolSnow) * lamplight * (1.0 - shadow);
-        snow = snow * (1.0 + grainShade) + vec3(.068, .059, .049) * grainGlint * lamplight;
-        vec3 haze = winterSky(normalize(ray).y, nightLight);
+          + (groundTint - coolSnow) * lamplight * (1.0 - shadow);
+        snow = snow * (1.0 + grainShade)
+          + vec3(.125, .112, .096) * grainGlint * (.45 + .95 * viewSparkle) * lamplight
+          + vec3(.155, .165, .195) * microGlint * (.28 + .85 * lamplight) * bouncedLight;
+        vec3 haze = winterSky(viewDir.y, nightLight);
         float distanceHaze = smoothstep(23.0, 139.0, viewDistance);
-        float mist = .31 * forestMist(vec2(terrain.x, -terrain.y)) * nightLight;
+        float mist = .32 * forestMist(vec2(terrain.x + time * .45, -terrain.y - time * .18)) * nightLight;
         vec3 color = mix(snow, haze, distanceHaze);
-        color = mix(color, haze + vec3(.014, .020, .034), mist);
+        color = mix(color, haze + vec3(.015, .021, .035), mist);
         gl_FragColor = vec4(color, 1.0);
         #include <colorspace_fragment>
       }
@@ -2710,9 +2794,18 @@ function createWinterScene(THREE, renderer) {
       `);
     };
     const ribbon = new THREE.MeshStandardMaterial({
-      color: ribbonColor, roughness: .32, metalness: .38, envMap: reflectionTexture, envMapIntensity: .85,
+      color: ribbonColor, roughness: .28, metalness: .42, envMap: reflectionTexture, envMapIntensity: .95,
       emissive: 0xffd7a3, emissiveIntensity: 0, side: THREE.DoubleSide,
     });
+    ribbon.onBeforeCompile = shader => {
+      shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>', `
+        #include <emissivemap_fragment>
+        vec3 silkEye = normalize(vViewPosition);
+        float silkRim = pow(1.0 - max(abs(dot(normal, silkEye)), 0.0), 2.3);
+        float silkBand = pow(max(0.0, 1.0 - abs(dot(normal, normalize(silkEye + vec3(.24, .54, .20))))), 3.4);
+        totalEmissiveRadiance += diffuseColor.rgb * (.13 * silkRim + .11 * silkBand);
+      `);
+    };
     function box(w, h, d, y, bevel, material) {
       const x = w / 2 - bevel;
       const z = d / 2 - bevel;
@@ -3691,6 +3784,7 @@ function createWinterScene(THREE, renderer) {
   const defaultAuroraA = new THREE.Color().setRGB(.024, .184, .177);
   const defaultAuroraB = new THREE.Color().setRGB(.111, .055, .239);
   const defaultSnowTint = new THREE.Color().setRGB(1.0, .89, .70);
+  const defaultGroundTint = new THREE.Color().setRGB(.345, .250, .231);
   let particleHintShown = false;
 
   function selectPalette(index, immediate = false) {
@@ -4071,10 +4165,12 @@ function createWinterScene(THREE, renderer) {
       skyUniforms.auroraTintA.value.lerpColors(defaultAuroraA, palColors.auroraA, treeGlow);
       skyUniforms.auroraTintB.value.lerpColors(defaultAuroraB, palColors.auroraB, treeGlow);
       snowUniforms.warmTint.value.lerpColors(defaultSnowTint, palColors.snowTint, treeGlow);
+      groundUniforms.groundTint.value.lerpColors(defaultGroundTint, palColors.groundTint, treeGlow);
     } else {
       skyUniforms.auroraTintA.value.copy(defaultAuroraA);
       skyUniforms.auroraTintB.value.copy(defaultAuroraB);
       snowUniforms.warmTint.value.copy(defaultSnowTint);
+      groundUniforms.groundTint.value.copy(defaultGroundTint);
     }
     particleCoreLight.intensity = (3.4 + .45 * breath + 2.2 * finaleBoost) * treeGlow;
     particleLowLight.intensity = (2.1 + .30 * breath + 1.45 * finaleBoost) * treeGlow;
