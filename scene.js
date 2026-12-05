@@ -2751,6 +2751,7 @@ function createWinterScene(THREE, renderer) {
       metalness: pattern === 0 ? .12 : .06,
       envMap: reflectionTexture,
       envMapIntensity: .42,
+      alphaHash: true,
     });
     wrapping.onBeforeCompile = shader => {
       shader.vertexShader = 'varying vec3 paperPoint;\n' + shader.vertexShader.replace(
@@ -2795,7 +2796,7 @@ function createWinterScene(THREE, renderer) {
     };
     const ribbon = new THREE.MeshStandardMaterial({
       color: ribbonColor, roughness: .28, metalness: .42, envMap: reflectionTexture, envMapIntensity: .95,
-      emissive: 0xffd7a3, emissiveIntensity: 0, side: THREE.DoubleSide,
+      emissive: 0xffd7a3, emissiveIntensity: 0, side: THREE.DoubleSide, alphaHash: true,
     });
     ribbon.onBeforeCompile = shader => {
       shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>', `
@@ -2961,7 +2962,7 @@ function createWinterScene(THREE, renderer) {
     if (tagKind !== 'none') {
       const tagMap = tagKind === 'name' ? namedTagMap : starTagMap;
       tagMaterial = new THREE.MeshStandardMaterial({
-        map: tagMap, roughness: .58, metalness: .08, side: THREE.DoubleSide,
+        map: tagMap, roughness: .58, metalness: .08, side: THREE.DoubleSide, alphaHash: true,
       });
       const tagW = Math.max(.17, span * .34);
       const tagH = tagW * (112 / 192);
@@ -3030,8 +3031,8 @@ function createWinterScene(THREE, renderer) {
       spinAngle: 0, popAge: -1, hoverGlow: 0,
       bobPhase: giftIndex * 1.73,
       width, height, depth,
-      dropHeight: 3.1 + .55 * (giftIndex % 3),
-      arrival: 1.45 + giftIndex * .24,
+      dropHeight: 1.35 + .38 * (giftIndex % 3),
+      arrival: 1.55 + giftIndex * .26,
     });
     giftGroup.add(gift);
   }
@@ -3180,80 +3181,99 @@ function createWinterScene(THREE, renderer) {
     branches.visible = openingTime < treeSettled;
     crestDust.visible = openingTime > .53 && openingTime < 4.31;
 
-    // Gifts float gently down from the starry winter air and settle softly onto the snow around the tree.
-    let descendingDust = false;
+    // Gifts glide gently inward from the snowy winter air (clear of the branches) and nest softly into the powder snow.
+    let anySnowPuff = false;
     for (let i = 0; i < gifts.length; i++) {
       const entry = gifts[i];
-      const {gift, wrapping, ribbon, tagMaterial, glint, shadow, arrival} = entry;
+      const {gift, bowLoops, wrapping, ribbon, tagMaterial, glint, shadow, arrival} = entry;
       const since = openingTime - arrival;
-      const t = clamp(since / 1.45, 0, 1);
-      const appear = smoothstep(t, 0, .22);
+      const t = clamp(since / 1.55, 0, 1);
+      const afterLand = openingTime - (arrival + 1.55);
+      const appear = smoothstep(t, 0, .28);
       gift.visible = t > 0;
       if (t <= 0) {
         shadow.w = 0;
+        bowLoops[0].rotation.z = bowLoops[1].rotation.z = 0;
         if (starShowPhase === 'idle') {
-          for (let k = 0; k < dustPerGift; k++) floatDustPositions.setXYZ(i * dustPerGift + k, 0, -50, 0);
+          for (let k = 0; k < snowPuffsPerGift; k++) puffAlphas.setX(i * snowPuffsPerGift + k, 0);
         }
         continue;
       }
-      const ease = 1 - Math.pow(1 - t, 3);
+      // Smooth wind-borne float into a gentle cushioned settle (no sudden start or crane-like stall).
+      const sCurve = t * t * (3 - 2 * t);
+      const ease = sCurve * .58 + (1 - Math.pow(1 - t, 2.1)) * .42;
       const air = 1 - ease;
-      const cushion = Math.sin(clamp((t - .82) / .18, 0, 1) * Math.PI) * .022;
-      const sway = .24 * air * Math.sin(t * 4.2 + entry.bobPhase);
-      const gx = entry.baseX + sway;
+      const cushion = (afterLand > 0 && afterLand < .48)
+        ? -Math.sin(clamp(afterLand / .46, 0, 1) * Math.PI) * Math.exp(-3.8 * afterLand) * .014
+        : 0;
+      const bowFlutter = (afterLand > 0 && afterLand < .70)
+        ? Math.sin(afterLand * 17) * Math.exp(-6.2 * afterLand) * .065
+        : 0;
+      bowLoops[0].rotation.z = bowFlutter;
+      bowLoops[1].rotation.z = -bowFlutter;
+
+      const sway = .14 * air * Math.sin(t * 3.4 + entry.bobPhase);
+      const outDrift = 1 + .30 * air;
+      const gx = entry.baseX * outDrift + sway;
       const gy = entry.baseY + entry.dropHeight * air + cushion;
-      const gz = entry.baseZ + .14 * air * Math.cos(t * 3.6 + entry.bobPhase);
+      const gz = entry.baseZ * outDrift + .08 * air * Math.cos(t * 3.0 + entry.bobPhase);
       gift.position.set(gx, gy, gz);
       gift.rotation.set(
-        entry.tiltX * 1.35 * air,
-        entry.baseRotY + (entry.spinSpeed > 0 ? -.78 : .78) * air,
-        entry.tiltZ * 1.35 * air
+        entry.tiltX * .85 * air,
+        entry.baseRotY + (entry.spinSpeed > 0 ? -.42 : .42) * air,
+        entry.tiltZ * .85 * air
       );
       shadow.x = gx;
       shadow.y = -gz;
-      shadow.z = entry.baseShadowR * (1 + .85 * air);
-      shadow.w = appear * (.18 + .82 * ease);
+      shadow.z = entry.baseShadowR * (1 + .65 * air);
+      shadow.w = appear * (.14 + .86 * ease);
 
-      const touchdownShimmer = smoothstep(t, .74, .92) * (1 - smoothstep(t, .92, 1.0)) + .28 * air * appear;
-      glint.visible = touchdownShimmer > .01;
-      glint.material.opacity = .34 * touchdownShimmer;
-      ribbon.emissiveIntensity = 1.65 * touchdownShimmer;
+      glint.visible = false;
+      glint.material.opacity = 0;
+      ribbon.emissiveIntensity = 0;
 
-      const mats = tagMaterial ? [wrapping, ribbon, tagMaterial] : [wrapping, ribbon];
-      for (const material of mats) {
-        material.opacity = appear;
-        const transparent = appear < 1;
-        if (material.transparent !== transparent) {
-          material.transparent = transparent;
-          material.depthWrite = !transparent;
-          material.needsUpdate = true;
-        }
-      }
+      // Smooth alphaHash dissolve matches the evergreen tree with zero depth-write pop in mid-air.
+      wrapping.opacity = ribbon.opacity = appear;
+      if (tagMaterial) tagMaterial.opacity = appear;
 
-      // Delicate warm stardust trailing gently behind each descending gift box before landing.
-      if (t > .02 && t < .98 && starShowPhase === 'idle') {
-        descendingDust = true;
-        const ringBase = Math.max(entry.width, entry.depth) * .58;
-        for (let k = 0; k < dustPerGift; k++) {
-          const ph = k * 2.39996 + entry.bobPhase + openingTime * 2.1;
-          const frac = (k + .5) / dustPerGift;
-          const r = ringBase * (.35 + .85 * frac);
-          floatDustPositions.setXYZ(
-            i * dustPerGift + k,
-            gx + Math.cos(ph) * r,
-            gy + .12 + frac * (.65 * air + .18),
-            gz + Math.sin(ph) * r
-          );
+      // Ultra-soft wispy powder-snow mist brushing gently off the snow surface as each gift box settles.
+      if (starShowPhase === 'idle' && afterLand >= -.08 && afterLand < .68) {
+        anySnowPuff = true;
+        const p = clamp((afterLand + .08) / .76, 0, 1);
+        const pEase = 1 - Math.pow(1 - p, 2.0);
+        const pFade = smoothstep(p, 0, .20) * (1 - smoothstep(p, .32, 1));
+        const halfW = entry.width * .46;
+        const halfD = entry.depth * .46;
+        const cosR = Math.cos(entry.baseRotY);
+        const sinR = Math.sin(entry.baseRotY);
+        for (let k = 0; k < snowPuffsPerGift; k++) {
+          const idx = i * snowPuffsPerGift + k;
+          const s1 = ((k * 37 + i * 19 + 7) % 29) / 29;
+          const s2 = ((k * 53 + i * 11 + 3) % 31) / 31;
+          const ang = s1 * TAU + entry.bobPhase + k * .42;
+          const ca = Math.cos(ang);
+          const sa = Math.sin(ang);
+          const edgeX = ca * halfW * (.75 + .45 * s2);
+          const edgeZ = sa * halfD * (.75 + .45 * s2);
+          const spread = (.10 + .34 * s2) * pEase;
+          const lx = edgeX + ca * spread;
+          const lz = edgeZ + sa * spread;
+          const wx = entry.baseX + lx * cosR + lz * sinR;
+          const wz = entry.baseZ - lx * sinR + lz * cosR;
+          const wy = -.055 + (.03 + .09 * s1) * Math.sin(p * Math.PI * .85);
+          puffPositions.setXYZ(idx, wx, wy, wz);
+          puffAlphas.setX(idx, pFade * (.065 + .075 * s2));
+          puffSizes.setX(idx, (.26 + .24 * s1) * (.70 + .65 * pEase));
         }
       } else if (starShowPhase === 'idle') {
-        for (let k = 0; k < dustPerGift; k++) floatDustPositions.setXYZ(i * dustPerGift + k, 0, -50, 0);
+        for (let k = 0; k < snowPuffsPerGift; k++) puffAlphas.setX(i * snowPuffsPerGift + k, 0);
       }
     }
     if (starShowPhase === 'idle') {
-      giftFloatDust.visible = descendingDust;
-      if (descendingDust) {
-        giftFloatDust.material.opacity = .48;
-        floatDustPositions.needsUpdate = true;
+      giftFloatDust.visible = false;
+      landingSnow.visible = anySnowPuff;
+      if (anySnowPuff) {
+        puffPositions.needsUpdate = puffAlphas.needsUpdate = puffSizes.needsUpdate = true;
       }
     }
 
@@ -3562,6 +3582,51 @@ function createWinterScene(THREE, renderer) {
   giftFloatDust.renderOrder = 11;
   giftFloatDust.visible = false;
   giftGroup.add(giftFloatDust);
+
+  // Ultra-soft wispy powder-snow mist curling gently off the snow around each gift box as it lands.
+  const snowPuffsPerGift = 22;
+  const puffTotal = gifts.length * snowPuffsPerGift;
+  const puffPositions = new THREE.BufferAttribute(new Float32Array(puffTotal * 3), 3);
+  const puffAlphas = new THREE.BufferAttribute(new Float32Array(puffTotal), 1);
+  const puffSizes = new THREE.BufferAttribute(new Float32Array(puffTotal), 1);
+  puffPositions.setUsage(THREE.DynamicDrawUsage);
+  puffAlphas.setUsage(THREE.DynamicDrawUsage);
+  puffSizes.setUsage(THREE.DynamicDrawUsage);
+  const puffGeo = new THREE.BufferGeometry();
+  puffGeo.setAttribute('position', puffPositions);
+  puffGeo.setAttribute('puffAlpha', puffAlphas);
+  puffGeo.setAttribute('puffSize', puffSizes);
+  const landingSnow = new THREE.Points(puffGeo, new THREE.ShaderMaterial({
+    uniforms: {focalPixels: crownUniforms.focalPixels, groundLight},
+    transparent: true, depthWrite: false,
+    vertexShader: `
+      uniform float focalPixels;
+      attribute float puffAlpha, puffSize;
+      varying float vAlpha;
+      void main() {
+        vec4 eye = modelViewMatrix * vec4(position, 1.0);
+        gl_PointSize = clamp(focalPixels * puffSize / max(.6, -eye.z), 4.0, 64.0);
+        vAlpha = puffAlpha;
+        gl_Position = projectionMatrix * eye;
+      }
+    `,
+    fragmentShader: `
+      uniform float groundLight;
+      varying float vAlpha;
+      void main() {
+        if (vAlpha <= .003) discard;
+        float r = length(gl_PointCoord - .5) * 2.0;
+        float soft = exp(-2.0 * r * r) * (1.0 - smoothstep(.35, 1.0, r));
+        vec3 powder = mix(vec3(.76, .82, .93), vec3(.93, .89, .84), groundLight * .45);
+        gl_FragColor = vec4(powder, vAlpha * soft);
+      }
+    `,
+  }));
+  landingSnow.name = 'Gift landing powder snow';
+  landingSnow.frustumCulled = false;
+  landingSnow.renderOrder = 4;
+  landingSnow.visible = false;
+  scene.add(landingSnow);
   const footDirection = new THREE.Vector3(surprise.gift.position.x, 0, surprise.gift.position.z).normalize();
   const towardViewer = new THREE.Vector3();
   const cardTurn = new THREE.Quaternion();
