@@ -442,11 +442,44 @@ function addEvergreen(THREE, scene, openingUniform, dissolveUniforms, clockUnifo
     needleColors.push(rootTone.r, rootTone.g, rootTone.b, color.r * .61, color.g * .61, color.b * .61, color.r, color.g, color.b);
   }
 
+  const trunkProfile = [
+    new THREE.Vector2(.37, -.18),
+    new THREE.Vector2(.34, -.09),
+    new THREE.Vector2(.29, -.01),
+    new THREE.Vector2(.245, .13),
+    new THREE.Vector2(.225, .36),
+    new THREE.Vector2(.195, 1.25),
+    new THREE.Vector2(.135, 3.50),
+    new THREE.Vector2(.045, 6.98),
+  ];
+  const trunkSegments = 16;
+  const barkGeometry = new THREE.LatheGeometry(trunkProfile, trunkSegments);
+  const barkPos = barkGeometry.attributes.position;
+  for (let i = 0; i < barkPos.count; i++) {
+    const vx = barkPos.getX(i), vy = barkPos.getY(i), vz = barkPos.getZ(i);
+    const flare = THREE.MathUtils.clamp((.36 - vy) / .54, 0, 1);
+    if (flare > 0) {
+      const angle = Math.atan2(vz, vx);
+      const buttress = 1 + (.085 * Math.cos(angle * 5 + .6) + .05 * Math.sin(angle * 3 - .4)) * flare * flare;
+      barkPos.setX(i, vx * buttress);
+      barkPos.setZ(i, vz * buttress);
+    }
+  }
+  barkGeometry.computeVertexNormals();
+  const barkNormals = barkGeometry.attributes.normal;
+  for (let j = 0; j < trunkProfile.length; j++) {
+    const seamA = j, seamB = trunkSegments * trunkProfile.length + j;
+    const nx = barkNormals.getX(seamA) + barkNormals.getX(seamB);
+    const ny = barkNormals.getY(seamA) + barkNormals.getY(seamB);
+    const nz = barkNormals.getZ(seamA) + barkNormals.getZ(seamB);
+    const len = Math.hypot(nx, ny, nz) || 1;
+    barkNormals.setXYZ(seamA, nx / len, ny / len, nz / len);
+    barkNormals.setXYZ(seamB, nx / len, ny / len, nz / len);
+  }
   const bark = new THREE.Mesh(
-    new THREE.CylinderGeometry(.045, .22, 6.95, 11),
+    barkGeometry,
     fadingMaterial(new THREE.MeshStandardMaterial({color: 0x433127, roughness: 1}))
   );
-  bark.position.y = 3.5;
   scene.add(bark);
 
   for (let layer = 0; layer <= 26; layer++) {
@@ -1079,8 +1112,8 @@ function addStarTreeShow(THREE, scene, focalPixels, topper, gift, treeSource) {
   // Trunk / bark particles directly along the real wooden trunk.
   for (let i = 0; i < 400; i++) {
     const height = random();
-    const hy = .06 + height * 6.85;
-    const trunkR = THREE.MathUtils.lerp(.22, .045, height) * (.65 + .35 * random());
+    const hy = -.09 + height * 7.05;
+    const trunkR = THREE.MathUtils.lerp(.28, .045, height) * (.65 + .35 * random());
     const angle = random() * TAU;
     const hx = Math.cos(angle) * trunkR;
     const hz = Math.sin(angle) * trunkR;
@@ -2613,7 +2646,7 @@ function createWinterScene(THREE, renderer) {
         float radius = length(terrain);
         vec2 toTree = vec2(-.65, -1.42) - terrain;
         float warmth = exp(-.39 * length(toTree * vec2(.79, .9)));
-        float shadow = .59 * exp(-.44 * radius * radius) + .16 * exp(-2.2 * radius * radius);
+        float shadow = .59 * exp(-.44 * radius * radius) + .16 * exp(-2.2 * radius * radius) + .16 * exp(-7.5 * radius * radius);
         for (int i = 0; i < 7; i++) {
           vec2 offset = (terrain - giftShadows[i].xy) / giftShadows[i].z;
           float distanceSquared = dot(offset, offset);
@@ -3674,7 +3707,7 @@ function createWinterScene(THREE, renderer) {
   let returnTargetAngle = 0;
   let carouselAngle = 0;
   let screenCenterY = .477;
-  let activeTreeDims = {baseY: .12, height: 9.0, radius: 3.2};
+  let activeTreeDims = {baseY: -.07, height: 9.0, radius: 3.2};
   let activePalette = 0;
   let whisperStage = 'idle'; // 'idle' | 'flying' | 'center' | 'top'
   let whisperElapsed = 0;
@@ -4246,7 +4279,7 @@ function createWinterScene(THREE, renderer) {
     const visibleHeight = 2 * distance * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
     const visibleWidth = visibleHeight * camera.aspect;
     // Place base cleanly on the snow clearing and grow the reformed tree to ~2/3 of viewport height with zero camera zoom.
-    const baseY = .12;
+    const baseY = -.07;
     const yTopSafe = target.y + (screenCenterY - .12) * visibleHeight;
     const height = Math.max(7.2, Math.min(yTopSafe - baseY, (2 / 3) * visibleHeight));
     const radius = Math.min(height * .355, visibleWidth * .38);
